@@ -19,7 +19,10 @@ import (
 	"syndirstat/internal/scanner"
 )
 
-//go:embed dist/*
+// AppVersion is injected at build time via -ldflags="-X main.AppVersion=..."
+var AppVersion = "1.0.0"
+
+//go:embed all:dist
 var embeddedFrontend embed.FS
 
 func main() {
@@ -31,8 +34,6 @@ func main() {
 	)
 	flag.Parse()
 
-	const AppVersion = "1.0.0"
-
 	if *version {
 		fmt.Printf("SynDirStat v%s (Synology DSM 7 Storage Analyzer)\n", AppVersion)
 		os.Exit(0)
@@ -41,12 +42,10 @@ func main() {
 	// Determine data directory
 	actualDataDir := *dataDir
 	if actualDataDir == "" {
-		// Synology Package Center standard var directory
 		synoVar := "/var/packages/syn-dirstat/var"
 		if fi, err := os.Stat("/var/packages/syn-dirstat"); err == nil && fi.IsDir() {
 			actualDataDir = synoVar
 		} else {
-			// Local development fallback
 			home, _ := os.UserHomeDir()
 			actualDataDir = filepath.Join(home, ".syndirstat")
 		}
@@ -55,36 +54,33 @@ func main() {
 	log.Printf("[SynDirStat] Starting daemon v%s...", AppVersion)
 	log.Printf("[SynDirStat] Data directory: %s", actualDataDir)
 
-	// Initialize SQLite Database
 	database, err := db.NewDatabase(actualDataDir)
 	if err != nil {
 		log.Fatalf("[SynDirStat] FATAL: Database initialization error: %v", err)
 	}
 	defer database.Close()
 
-	// Initialize Scanner
 	fsScanner := scanner.NewScanner()
 
-	// Extract sub-filesystem for embedded frontend if present
 	var webFS fs.FS
-	sub, err := fs.Sub(embeddedFrontend, "dist")
-	if err == nil {
+	if sub, err := fs.Sub(embeddedFrontend, "dist"); err == nil {
 		webFS = sub
 	}
 
-	// Initialize HTTP API Server
 	apiServer := api.NewServer(fsScanner, database, webFS)
+	apiServer.SetVersion(AppVersion)
 
 	serverAddr := fmt.Sprintf("%s:%d", *host, *port)
 	httpServer := &http.Server{
-		Addr:         serverAddr,
-		Handler:      apiServer,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 60 * time.Second,
+		Addr:              serverAddr,
+		Handler:           apiServer,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		// WriteTimeout is intentionally 0 so long-lived SSE event streams and large exports are not terminated mid-flight.
+		WriteTimeout: 0,
 		IdleTimeout:  120 * time.Second,
 	}
 
-	// Graceful shutdown handling
 	stopChan := make(chan os.Signal, 1)
 	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 

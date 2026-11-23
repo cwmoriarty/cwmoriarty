@@ -139,4 +139,26 @@ type AppSettings struct {
 	TreemapShading  string `json:"treemap_shading"`  // "cushion" or "flat"
 	TreemapColorBy  string `json:"treemap_color_by"` // "extension", "folder", "depth"
 	MinRectSize     int    `json:"min_rect_size"`    // minimum pixel area
+	SkipSnapshots   bool   `json:"skip_snapshots"`   // skip Synology Btrfs #snapshot/@sharesnap
+	OneFilesystem   bool   `json:"one_filesystem"`   // do not cross mount boundaries
+}
+
+// DefaultSettings returns baseline configuration values
+func DefaultSettings() AppSettings {
+	return AppSettings{
+		RetentionDays:  30,
+		MaxSnapshots:   25,
+		Theme:          "dark",
+		TreemapShading: "cushion",
+		TreemapColorBy: "extension",
+		MinRectSize:    4,
+		SkipSnapshots:  true,
+		OneFilesystem:  true,
+	}
+}
+
+// ScanOptions configures filesystem traversal behavior
+type ScanOptions struct {
+	SkipSnapshots bool `json:"skip_snapshots"`
+	OneFilesystem bool `json:"one_filesystem"`
 }

@@ -117,4 +117,22 @@ export interface ComparisonResult {
   shrinking_directories: ChangedDirectory[];
 }
 
-export type ViewTab = 'overview' | 'treemap' | 'files' | 'directories' | 'filetypes' | 'history' | 'settings';
+export interface AppSettings {
+  retention_days: number;
+  max_snapshots: number;
+  theme: 'dark' | 'light';
+  treemap_shading: 'cushion' | 'flat';
+  treemap_color_by: 'extension' | 'folder' | 'depth';
+  min_rect_size: number;
+  skip_snapshots: boolean;
+  one_filesystem: boolean;
+}
+
+export type ViewTab =
+  | 'overview'
+  | 'treemap'
+  | 'directories'
+  | 'files'
+  | 'filetypes'
+  | 'history'
+  | 'settings';

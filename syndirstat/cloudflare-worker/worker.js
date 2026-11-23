@@ -36,8 +36,8 @@ const PACKAGES = [
     deppkgs: null,
     conflictpkgs: null,
     depsers: null,
-    size: 9123840,
-    md5: "de14af65ce0f3cad4c7888d199178527",
+    size: 9226240,
+    md5: "044453da2ace9fb31331b17bbe9b9edb",
     thumbnail: [
       "https://cpan.zip/packages/syndirstat/icon_72.png",
       "https://cpan.zip/packages/syndirstat/icon_256.png"
@@ -85,14 +85,14 @@ export default {
 
       // Pick matching SPK link, size, and MD5 based on architecture
       let spkUrl = "https://cpan.zip/packages/syndirstat/syn-dirstat-all-1.0.0.spk";
-      let spkSize = 9123840;
-      let spkMd5 = "de14af65ce0f3cad4c7888d199178527";
+      let spkSize = 9226240;
+      let spkMd5 = "044453da2ace9fb31331b17bbe9b9edb";
 
       const archLower = String(arch).toLowerCase();
       if (archLower.includes("arm64") || archLower.includes("aarch64") || archLower.includes("rtd1296")) {
         spkUrl = "https://cpan.zip/packages/syndirstat/syn-dirstat-arm64-1.0.0.spk";
-        spkSize = 4403200;
-        spkMd5 = "27ac81b5dc66cfddf5f9b29d4b0bfe9b";
+        spkSize = 4454400;
+        spkMd5 = "60f593d90dc48599880391c18bdca6a2";
       } else if (
         archLower.includes("x86") ||
         archLower.includes("x64") ||
@@ -103,8 +103,8 @@ export default {
         archLower.includes("denverton")
       ) {
         spkUrl = "https://cpan.zip/packages/syndirstat/syn-dirstat-x86_64-1.0.0.spk";
-        spkSize = 4812800;
-        spkMd5 = "86376fb770207aeb0bfc0d593621abe8";
+        spkSize = 4864000;
+        spkMd5 = "c3201d3a89f75bce5f0f8fe97cd3a560";
       }
 
       const packages = PACKAGES.map((pkg) => ({

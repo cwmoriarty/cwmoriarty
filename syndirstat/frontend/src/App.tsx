@@ -1,7 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { ViewTab, VolumeInfo, ScanSnapshot, ScanProgress } from './types';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { X } from 'lucide-react';
+import { AppSettings, ViewTab, VolumeInfo, ScanSnapshot, ScanProgress } from './types';
 import {
   fetchVolumes,
+  fetchSettings,
+  saveSettings,
   startScan,
   cancelScan,
   fetchLatestSnapshot,
@@ -17,11 +20,31 @@ import { FileTypes } from './components/FileTypes';
 import { HistoryView } from './components/HistoryView';
 import { SettingsView } from './components/SettingsView';
 
+const DEFAULT_SETTINGS: AppSettings = {
+  retention_days: 30,
+  max_snapshots: 25,
+  theme: 'dark',
+  treemap_shading: 'cushion',
+  treemap_color_by: 'extension',
+  min_rect_size: 4,
+  skip_snapshots: true,
+  one_filesystem: true,
+};
+
 export const App: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<ViewTab>('overview');
   const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
   const [selectedPath, setSelectedPath] = useState<string>('');
   const [snapshot, setSnapshot] = useState<ScanSnapshot | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const cachedTheme = localStorage.getItem('syndirstat_theme');
+    return {
+      ...DEFAULT_SETTINGS,
+      theme: cachedTheme === 'light' ? 'light' : 'dark',
+    };
+  });
+
   const [progress, setProgress] = useState<ScanProgress>({
     active: false,
     current_path: '',
@@ -33,83 +56,119 @@ export const App: React.FC = () => {
     has_result: false,
   });
 
-  // Settings
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [shadingMode, setShadingMode] = useState<'cushion' | 'flat'>('cushion');
-  const [colorBy, setColorBy] = useState<'extension' | 'folder' | 'depth'>('extension');
-  const [minRectSize, setMinRectSize] = useState<number>(4);
+  const wasActiveRef = useRef(false);
+  const loadedSnapshotIdRef = useRef<string | undefined>(undefined);
 
-  // Sync theme attribute to HTML tag
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+    document.documentElement.setAttribute('data-theme', settings.theme);
+    localStorage.setItem('syndirstat_theme', settings.theme);
+  }, [settings.theme]);
 
-  // Initial load
   useEffect(() => {
+    let mounted = true;
+
     const init = async () => {
       try {
-        const vols = await fetchVolumes();
+        const [vols, serverSettings] = await Promise.all([
+          fetchVolumes(),
+          fetchSettings().catch(() => DEFAULT_SETTINGS),
+        ]);
+        if (!mounted) return;
         setVolumes(vols);
+        setSettings(serverSettings);
         if (vols.length > 0) {
           setSelectedPath(vols[0].mount_path);
         }
 
-        // Try loading latest scan snapshot
         try {
           const latest = await fetchLatestSnapshot();
-          setSnapshot(latest);
+          if (mounted) {
+            setSnapshot(latest);
+            loadedSnapshotIdRef.current = latest.id;
+          }
         } catch {
-          // No previous scan, normal initial state
+          // No previous snapshot yet
         }
-      } catch (err) {
-        console.error('Failed initialization:', err);
+      } catch (err: unknown) {
+        if (mounted) {
+          setErrorMsg(err instanceof Error ? err.message : 'Initialization failed');
+        }
       }
     };
     init();
 
-    // Subscribe to SSE scan events
     const unsub = subscribeScanEvents((p) => {
       setProgress(p);
-      if (!p.active && p.has_result) {
-        // Automatically fetch completed snapshot
-        fetchLatestSnapshot().then(setSnapshot).catch(console.error);
+      if (p.active) {
+        wasActiveRef.current = true;
+      } else {
+        if (p.error) {
+          setErrorMsg(p.error);
+        }
+        const isNewCompletion =
+          p.has_result &&
+          (wasActiveRef.current || (p.snapshot_id && p.snapshot_id !== loadedSnapshotIdRef.current));
+
+        wasActiveRef.current = false;
+        if (isNewCompletion) {
+          fetchLatestSnapshot()
+            .then((snap) => {
+              loadedSnapshotIdRef.current = snap.id;
+              setSnapshot(snap);
+            })
+            .catch((err: unknown) => {
+              setErrorMsg(err instanceof Error ? err.message : 'Failed loading scan result');
+            });
+        }
       }
     });
 
-    return () => unsub();
+    return () => {
+      mounted = false;
+      unsub();
+    };
   }, []);
 
-  // Scan triggers
   const handleStartScan = async () => {
-    if (!selectedPath) return;
+    if (!selectedPath.trim()) return;
+    setErrorMsg(null);
     try {
-      await startScan(selectedPath);
-    } catch (err: any) {
-      alert(err.message);
+      await startScan(selectedPath, {
+        skip_snapshots: settings.skip_snapshots,
+        one_filesystem: settings.one_filesystem,
+      });
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to start scan');
     }
   };
 
   const handleCancelScan = async () => {
     try {
       await cancelScan();
-    } catch (err: any) {
-      console.error(err);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to stop scan');
     }
   };
 
   const handleLoadSnapshot = useCallback(async (id: string) => {
+    setErrorMsg(null);
     try {
       const snap = await fetchSnapshotById(id);
+      loadedSnapshotIdRef.current = snap.id;
       setSnapshot(snap);
       setCurrentTab('treemap');
-    } catch (err: any) {
-      alert(`Error loading snapshot: ${err.message}`);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load snapshot');
     }
   }, []);
 
-  const handleToggleTheme = () => {
-    setTheme(t => (t === 'dark' ? 'light' : 'dark'));
-  };
+  const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveSettings(next).catch((err) => console.error('Failed persisting settings:', err));
+      return next;
+    });
+  }, []);
 
   return (
     <div className="dsm-app">
@@ -122,9 +181,25 @@ export const App: React.FC = () => {
         onStartScan={handleStartScan}
         onCancelScan={handleCancelScan}
         progress={progress}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
+        theme={settings.theme}
+        onToggleTheme={() =>
+          handleUpdateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
+        }
       />
+
+      {errorMsg && (
+        <div className="app-banner app-banner-error" role="alert">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            className="dsm-btn dsm-btn-sm"
+            onClick={() => setErrorMsg(null)}
+            aria-label="Dismiss error"
+          >
+            <X size={14} strokeWidth={1.5} />
+          </button>
+        </div>
+      )}
 
       <main className="app-main-content">
         {currentTab === 'overview' && (
@@ -139,9 +214,9 @@ export const App: React.FC = () => {
         {currentTab === 'treemap' && (
           <TreemapView
             rootNode={snapshot?.root || null}
-            shadingMode={shadingMode}
-            colorBy={colorBy}
-            minRectSize={minRectSize}
+            shadingMode={settings.treemap_shading}
+            colorBy={settings.treemap_color_by}
+            minRectSize={settings.min_rect_size}
           />
         )}
 
@@ -158,19 +233,16 @@ export const App: React.FC = () => {
         )}
 
         {currentTab === 'history' && (
-          <HistoryView onLoadSnapshot={handleLoadSnapshot} />
+          <HistoryView
+            onLoadSnapshot={handleLoadSnapshot}
+            latestSnapshotId={snapshot?.id}
+          />
         )}
 
         {currentTab === 'settings' && (
           <SettingsView
-            shadingMode={shadingMode}
-            onShadingChange={setShadingMode}
-            colorBy={colorBy}
-            onColorByChange={setColorBy}
-            minRectSize={minRectSize}
-            onMinRectSizeChange={setMinRectSize}
-            theme={theme}
-            onToggleTheme={handleToggleTheme}
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
           />
         )}
       </main>

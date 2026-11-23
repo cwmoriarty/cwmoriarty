@@ -1,4 +1,15 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  File,
+  Folder,
+  FolderOpen,
+  FolderTree,
+  Trash2,
+} from 'lucide-react';
 import { FileNode } from '../types';
 import { formatBytes } from '../api/client';
 
@@ -6,11 +17,36 @@ interface DirectoryTreeProps {
   rootNode: FileNode | null;
 }
 
+type SortKey = 'name' | 'size' | 'allocated' | 'files' | 'dirs' | 'mtime';
+
+interface FlatRow {
+  type: 'node' | 'more';
+  key: string;
+  node?: FileNode;
+  depth: number;
+  remaining?: number;
+  parentPath?: string;
+}
+
+const DEFAULT_CHILD_LIMIT = 200;
+const FILTER_ROW_CAP = 500;
+
 export const DirectoryTree: React.FC<DirectoryTreeProps> = ({ rootNode }) => {
-  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set(rootNode ? [rootNode.path] : []));
-  const [sortBy, setSortBy] = useState<'size' | 'name' | 'files' | 'mtime'>('size');
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
+  const [childLimits, setChildLimits] = useState<Record<string, number>>({});
+  const [sortBy, setSortBy] = useState<SortKey>('size');
   const [sortAsc, setSortAsc] = useState(false);
   const [filterText, setFilterText] = useState('');
+
+  // Auto-expand the root node whenever a new scan finishes or loads
+  useEffect(() => {
+    if (rootNode) {
+      setExpandedPaths(new Set([rootNode.path]));
+      setChildLimits({});
+    } else {
+      setExpandedPaths(new Set());
+    }
+  }, [rootNode]);
 
   const toggleExpand = (path: string) => {
     setExpandedPaths((prev) => {
@@ -24,7 +60,7 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({ rootNode }) => {
     });
   };
 
-  const handleHeaderClick = (col: 'size' | 'name' | 'files' | 'mtime') => {
+  const handleHeaderClick = (col: SortKey) => {
     if (sortBy === col) {
       setSortAsc(!sortAsc);
     } else {
@@ -35,39 +71,118 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({ rootNode }) => {
 
   const totalRootSize = rootNode?.size || 1;
 
-  // Flatten tree according to expanded nodes
-  const flattenedRows = useMemo(() => {
-    if (!rootNode) return [];
-    const rows: { node: FileNode; depth: number }[] = [];
+  const sortChildren = (children: FileNode[]) =>
+    [...children].sort((a, b) => {
+      if (sortBy === 'name') {
+        const cmp = (a.name || '').localeCompare(b.name || '');
+        return sortAsc ? cmp : -cmp;
+      }
+      const getVal = (n: FileNode): number => {
+        switch (sortBy) {
+          case 'size':
+            return n.size;
+          case 'allocated':
+            return n.allocated ?? n.size;
+          case 'files':
+            return n.is_dir ? n.files || 0 : 1;
+          case 'dirs':
+            return n.is_dir ? n.dirs || 0 : 0;
+          case 'mtime':
+            return n.mtime || 0;
+        }
+      };
+      const diff = getVal(a) - getVal(b);
+      return sortAsc ? diff : -diff;
+    });
+
+  // When filtering, recursively discover matching paths across the entire tree
+  const normalizedFilter = filterText.trim().toLowerCase();
+
+  const { flattenedRows, filterCapped } = useMemo(() => {
+    if (!rootNode) return { flattenedRows: [] as FlatRow[], filterCapped: false };
+    const rows: FlatRow[] = [];
+    let capped = false;
+
+    if (normalizedFilter) {
+      const hasMatchInSubtree = (node: FileNode): boolean => {
+        if (node.name.toLowerCase().includes(normalizedFilter)) return true;
+        if (node.is_dir && node.children) {
+          for (const c of node.children) {
+            if (hasMatchInSubtree(c)) return true;
+          }
+        }
+        return false;
+      };
+
+      const traverseFiltered = (node: FileNode, depth: number) => {
+        if (rows.length >= FILTER_ROW_CAP) {
+          capped = true;
+          return;
+        }
+        const selfMatches = node.name.toLowerCase().includes(normalizedFilter);
+        const childMatches = !selfMatches && node.is_dir && node.children ? node.children.some(hasMatchInSubtree) : false;
+        if (!selfMatches && !childMatches) return;
+
+        rows.push({ type: 'node', key: node.path, node, depth });
+        if (node.is_dir && node.children) {
+          for (const child of sortChildren(node.children)) {
+            if (rows.length >= FILTER_ROW_CAP) {
+              capped = true;
+              break;
+            }
+            traverseFiltered(child, depth + 1);
+          }
+        }
+      };
+
+      traverseFiltered(rootNode, 0);
+      return { flattenedRows: rows, filterCapped: capped };
+    }
 
     const traverse = (node: FileNode, depth: number) => {
-      // Filter check
-      const matches = !filterText || node.name.toLowerCase().includes(filterText.toLowerCase());
-      if (matches) {
-        rows.push({ node, depth });
-      }
+      rows.push({ type: 'node', key: node.path, node, depth });
 
-      if (node.is_dir && expandedPaths.has(node.path) && node.children) {
-        const sorted = [...node.children].sort((a, b) => {
-          let vA = a[sortBy];
-          let vB = b[sortBy];
-          if (sortBy === 'name') {
-            return sortAsc
-              ? (a.name || '').localeCompare(b.name || '')
-              : (b.name || '').localeCompare(a.name || '');
-          }
-          return sortAsc ? (vA as number) - (vB as number) : (vB as number) - (vA as number);
-        });
+      if (node.is_dir && expandedPaths.has(node.path) && node.children && node.children.length > 0) {
+        const sorted = sortChildren(node.children);
+        const cap = childLimits[node.path] || DEFAULT_CHILD_LIMIT;
+        const visible = sorted.slice(0, cap);
 
-        for (const child of sorted) {
+        for (const child of visible) {
           traverse(child, depth + 1);
+        }
+
+        if (sorted.length > visible.length) {
+          rows.push({
+            type: 'more',
+            key: `${node.path}::more`,
+            depth: depth + 1,
+            remaining: sorted.length - visible.length,
+            parentPath: node.path,
+          });
         }
       }
     };
 
     traverse(rootNode, 0);
-    return rows;
-  }, [rootNode, expandedPaths, sortBy, sortAsc, filterText]);
+    return { flattenedRows: rows, filterCapped: false };
+  }, [rootNode, expandedPaths, childLimits, sortBy, sortAsc, normalizedFilter]);
+
+  const SortIcon = ({ col }: { col: SortKey }) => {
+    if (sortBy !== col) return null;
+    return sortAsc ? <ArrowUp size={12} strokeWidth={1.75} /> : <ArrowDown size={12} strokeWidth={1.75} />;
+  };
+
+  if (!rootNode) {
+    return (
+      <div className="empty-state">
+        <FolderTree size={28} strokeWidth={1.5} />
+        <div className="empty-state-title">No scan loaded</div>
+        <div className="empty-state-desc">
+          Run a scan or load a saved snapshot from History to inspect the directory hierarchy.
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="table-view-container">
@@ -75,61 +190,109 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({ rootNode }) => {
         <input
           type="search"
           className="dsm-input"
-          placeholder="Filter directories..."
+          placeholder="Filter folders and files"
           value={filterText}
           onChange={(e) => setFilterText(e.target.value)}
         />
-        <span className="text-muted" style={{ fontSize: '12px' }}>
-          Showing {flattenedRows.length.toLocaleString()} items
+        <span className="text-muted tabular" style={{ fontSize: '12px' }}>
+          {flattenedRows.filter((r) => r.type === 'node').length.toLocaleString()} visible
+          {filterCapped ? ` (capped at ${FILTER_ROW_CAP})` : ''}
         </span>
       </div>
 
-      <div tabIndex={0} role="region" aria-label="Directory Breakdown" className="table-scroll-wrapper">
+      <div tabIndex={0} role="region" aria-label="Directory breakdown" className="table-scroll-wrapper">
         <table className="dsm-table">
           <thead>
             <tr>
-              <th onClick={() => handleHeaderClick('name')}>
-                Folder / File Name {sortBy === 'name' ? (sortAsc ? '▲' : '▼') : ''}
+              <th className="sortable" onClick={() => handleHeaderClick('name')}>
+                <span className="th-inner">Name <SortIcon col="name" /></span>
               </th>
-              <th style={{ width: '130px' }} onClick={() => handleHeaderClick('size')}>
-                % of Drive {sortBy === 'size' ? (sortAsc ? '▲' : '▼') : ''}
+              <th style={{ width: '160px' }} className="sortable" onClick={() => handleHeaderClick('size')}>
+                <span className="th-inner">Share</span>
               </th>
-              <th style={{ width: '90px' }} onClick={() => handleHeaderClick('size')}>
-                Size
+              <th style={{ width: '104px' }} className="sortable num" onClick={() => handleHeaderClick('size')}>
+                <span className="th-inner">Size <SortIcon col="size" /></span>
               </th>
-              <th style={{ width: '90px' }}>Allocated</th>
-              <th style={{ width: '70px' }} onClick={() => handleHeaderClick('files')}>
-                Files {sortBy === 'files' ? (sortAsc ? '▲' : '▼') : ''}
+              <th style={{ width: '104px' }} className="sortable num" onClick={() => handleHeaderClick('allocated')}>
+                <span className="th-inner">Allocated <SortIcon col="allocated" /></span>
               </th>
-              <th style={{ width: '70px' }}>Folders</th>
-              <th style={{ width: '130px' }} onClick={() => handleHeaderClick('mtime')}>
-                Modified {sortBy === 'mtime' ? (sortAsc ? '▲' : '▼') : ''}
+              <th style={{ width: '80px' }} className="sortable num" onClick={() => handleHeaderClick('files')}>
+                <span className="th-inner">Files <SortIcon col="files" /></span>
+              </th>
+              <th style={{ width: '80px' }} className="sortable num" onClick={() => handleHeaderClick('dirs')}>
+                <span className="th-inner">Dirs <SortIcon col="dirs" /></span>
+              </th>
+              <th style={{ width: '112px' }} className="sortable num" onClick={() => handleHeaderClick('mtime')}>
+                <span className="th-inner">Modified <SortIcon col="mtime" /></span>
               </th>
             </tr>
           </thead>
           <tbody>
-            {flattenedRows.map(({ node, depth }) => {
-              const isExpanded = expandedPaths.has(node.path);
-              const hasKids = node.is_dir && node.children && node.children.length > 0;
+            {flattenedRows.map((row) => {
+              if (row.type === 'more' && row.parentPath) {
+                return (
+                  <tr key={row.key}>
+                    <td colSpan={7}>
+                      <div style={{ paddingLeft: `${row.depth * 20}px` }}>
+                        <button
+                          type="button"
+                          className="dsm-btn dsm-btn-sm"
+                          onClick={() =>
+                            setChildLimits((prev) => ({
+                              ...prev,
+                              [row.parentPath!]: (prev[row.parentPath!] || DEFAULT_CHILD_LIMIT) + 200,
+                            }))
+                          }
+                        >
+                          Show 200 more ({row.remaining?.toLocaleString()} remaining)
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              }
+
+              const node = row.node!;
+              const isExpanded = expandedPaths.has(node.path) || Boolean(normalizedFilter);
+              const hasKids = node.is_dir && Boolean(node.children && node.children.length > 0);
               const pct = Math.min(100, (node.size / totalRootSize) * 100);
 
               return (
-                <tr key={node.path} onDoubleClick={() => node.is_dir && toggleExpand(node.path)}>
+                <tr key={row.key} onDoubleClick={() => node.is_dir && toggleExpand(node.path)}>
                   <td>
-                    <div style={{ display: 'flex', alignItems: 'center', paddingLeft: `${depth * 18}px` }}>
-                      <span
-                        className="expander-icon"
+                    <div className="tree-cell" style={{ paddingLeft: `${row.depth * 20}px` }}>
+                      <button
+                        type="button"
+                        className="expander-btn"
+                        disabled={!hasKids || Boolean(normalizedFilter)}
                         onClick={(e) => {
                           e.stopPropagation();
                           if (node.is_dir) toggleExpand(node.path);
                         }}
+                        aria-label={isExpanded ? 'Collapse folder' : 'Expand folder'}
                       >
-                        {hasKids ? (isExpanded ? '▼' : '▶') : ' '}
+                        {hasKids ? (
+                          isExpanded ? (
+                            <ChevronDown size={14} strokeWidth={1.5} />
+                          ) : (
+                            <ChevronRight size={14} strokeWidth={1.5} />
+                          )
+                        ) : null}
+                      </button>
+                      <span className="row-icon" aria-hidden="true">
+                        {node.is_dir ? (
+                          node.is_recycle || node.name === '#recycle' ? (
+                            <Trash2 size={16} strokeWidth={1.5} />
+                          ) : isExpanded ? (
+                            <FolderOpen size={16} strokeWidth={1.5} />
+                          ) : (
+                            <Folder size={16} strokeWidth={1.5} />
+                          )
+                        ) : (
+                          <File size={16} strokeWidth={1.5} />
+                        )}
                       </span>
-                      <span className="file-icon">
-                        {node.is_dir ? (node.name === '#recycle' ? '🗑️' : isExpanded ? '📂' : '📁') : '📄'}
-                      </span>
-                      <span className="node-label" title={node.path}>{node.name}</span>
+                      <span title={node.path}>{node.name}</span>
                     </div>
                   </td>
                   <td>
@@ -140,11 +303,13 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({ rootNode }) => {
                       <span className="pct-val">{pct.toFixed(1)}%</span>
                     </div>
                   </td>
-                  <td><strong>{formatBytes(node.size)}</strong></td>
-                  <td className="text-muted">{formatBytes(node.allocated || node.size)}</td>
-                  <td>{node.is_dir ? (node.files || 0).toLocaleString() : '1'}</td>
-                  <td>{node.is_dir ? (node.dirs || 0).toLocaleString() : '0'}</td>
-                  <td className="text-muted">{node.mtime ? new Date(node.mtime * 1000).toLocaleDateString() : '-'}</td>
+                  <td className="num tabular">{formatBytes(node.size)}</td>
+                  <td className="num tabular text-muted">{formatBytes(node.allocated ?? node.size)}</td>
+                  <td className="num tabular">{node.is_dir ? (node.files || 0).toLocaleString() : '1'}</td>
+                  <td className="num tabular">{node.is_dir ? (node.dirs || 0).toLocaleString() : '0'}</td>
+                  <td className="num tabular text-muted">
+                    {node.mtime ? new Date(node.mtime * 1000).toLocaleDateString() : '—'}
+                  </td>
                 </tr>
               );
             })}

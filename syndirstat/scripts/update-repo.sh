@@ -63,6 +63,14 @@ X86_SIZE=$(stat -f%z "${X86_SPK}" 2>/dev/null || stat -c%s "${X86_SPK}")
 ARM_SIZE=$(stat -f%z "${ARM_SPK}" 2>/dev/null || stat -c%s "${ARM_SPK}")
 ALL_SIZE=$(stat -f%z "${ALL_SPK}" 2>/dev/null || stat -c%s "${ALL_SPK}")
 
+fmt_mb() {
+    awk "BEGIN {printf \"%.1f MB\", $1/1048576}"
+}
+
+X86_HR=$(fmt_mb "${X86_SIZE}")
+ARM_HR=$(fmt_mb "${ARM_SIZE}")
+ALL_HR=$(fmt_mb "${ALL_SIZE}")
+
 echo ">>> Generating repository/packages.json & packages.json..."
 cat <<EOF > "${REPO_DIR}/packages.json"
 {
@@ -131,25 +139,32 @@ cat <<EOF > "${DEST_ROOT}/index.html"
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>cpan.zip - Synology Community Package Repository</title>
+  <title>cpan.zip — Synology Package Repository</title>
   <style>
     :root {
-      --bg: #14171f;
-      --surface: #1e222d;
-      --border: #2e3547;
-      --text: #f0f4f8;
-      --text-muted: #9aa5b8;
-      --blue: #0082fa;
+      --bg: #141415;
+      --surface: #19191b;
+      --raised: #232325;
+      --border: rgba(237, 237, 237, 0.08);
+      --border-strong: rgba(237, 237, 237, 0.16);
+      --text: #ededed;
+      --text-secondary: #a1a1a6;
+      --text-muted: #85858b;
+      --accent: #2589ff;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
     }
+    *, *::before, *::after { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 48px 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 22px;
       background: var(--bg);
       color: var(--text);
       display: flex;
       justify-content: center;
-      padding: 40px 20px;
+      -webkit-font-smoothing: antialiased;
     }
     .container {
       max-width: 720px;
@@ -157,121 +172,164 @@ cat <<EOF > "${DEST_ROOT}/index.html"
     }
     h1 {
       font-size: 28px;
-      font-weight: 700;
-      margin-bottom: 8px;
-      color: #fff;
+      line-height: 32px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin: 0 0 8px;
     }
     p.subtitle {
-      color: var(--text-muted);
-      margin-bottom: 32px;
-      line-height: 1.5;
+      color: var(--text-secondary);
+      margin: 0 0 32px;
     }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 24px;
-      margin-bottom: 24px;
+      margin-bottom: 16px;
     }
-    .card h2 {
-      font-size: 20px;
-      margin-top: 0;
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
       margin-bottom: 12px;
+    }
+    .card-title {
+      font-size: 16px;
+      line-height: 24px;
+      font-weight: 500;
+      margin: 0;
       display: flex;
       align-items: center;
       gap: 12px;
     }
-    .card h2 img {
-      width: 32px;
-      height: 32px;
+    .card-title img {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+    }
+    .version-meta {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
     }
     .steps {
-      margin-left: 20px;
-      line-height: 1.8;
-      color: var(--text);
+      margin: 0;
+      padding-left: 20px;
+      line-height: 28px;
+      color: var(--text-secondary);
     }
+    .steps strong { color: var(--text); font-weight: 500; }
     code {
-      background: #0f1218;
-      padding: 3px 8px;
-      border-radius: 6px;
+      background: var(--raised);
+      padding: 2px 8px;
+      border-radius: 4px;
       border: 1px solid var(--border);
-      font-family: ui-monospace, Menlo, Monaco, monospace;
-      font-size: 14px;
-      color: #38bdf8;
-    }
-    .badge {
-      display: inline-block;
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      background: rgba(0, 130, 250, 0.15);
-      color: var(--blue);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      color: var(--accent);
     }
     .spk-links {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 8px;
       margin-top: 16px;
     }
     .spk-link {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      background: #141720;
+      gap: 16px;
+      background: var(--raised);
       border: 1px solid var(--border);
       padding: 12px 16px;
       border-radius: 8px;
-      color: #fff;
+      color: var(--text);
       text-decoration: none;
-      font-size: 14px;
-      transition: border-color 0.15s;
+      font-size: 13px;
+      transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
     }
     .spk-link:hover {
-      border-color: var(--blue);
+      border-color: var(--border-strong);
+      background: #2c2c2f;
+    }
+    .spk-label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .spk-meta {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .note {
+      margin: 16px 0 0;
+      font-size: 12px;
+      color: var(--text-muted);
     }
   </style>
 </head>
 <body>
   <div class="container">
     <h1>cpan.zip</h1>
-    <p class="subtitle">Official Synology DSM Community Package Repository for SynDirStat.</p>
+    <p class="subtitle">Synology DSM 7 package repository and direct SPK downloads for SynDirStat.</p>
 
     <div class="card">
-      <h2>How to Add to Package Center</h2>
-      <ol class="steps">
-        <li>Log into your Synology DSM desktop (DSM 7.x).</li>
-        <li>Open <strong>Package Center</strong>.</li>
-        <li>Click <strong>Settings</strong> (top right) ➔ <strong>Package Sources</strong> ➔ <strong>Add</strong>.</li>
-        <li>Name: <code>cpan.zip</code></li>
-        <li>Location: <code>https://cpan.zip</code></li>
-        <li>Click <strong>OK</strong>, then browse the <strong>Community</strong> tab.</li>
-      </ol>
-    </div>
-
-    <div class="card">
-      <h2>
-        <img src="packages/syndirstat/icon_256.png" alt="SynDirStat Icon" />
-        SynDirStat <span class="badge">v1.0.0-0001</span>
-      </h2>
-      <p style="color: var(--text-muted); line-height: 1.6;">
-        Free, open-source native Synology DSM 7 storage visualization inspired by WinDirStat and WizTree. Features high-speed recursive scanning, interactive squarified cushion treemaps, and historical snapshot comparisons.
+      <div class="card-header">
+        <h2 class="card-title">
+          <img src="packages/syndirstat/icon_256.png" alt="SynDirStat icon">
+          <span>SynDirStat</span>
+        </h2>
+        <span class="version-meta">v1.0.0-0001</span>
+      </div>
+      <p style="margin: 0; color: var(--text-secondary);">
+        Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.
       </p>
 
       <div class="spk-links">
         <a class="spk-link" href="packages/syndirstat/syn-dirstat-all-1.0.0.spk">
-          <span>📦 <strong>Universal (noarch)</strong> — Recommended for all models</span>
-          <span style="color: var(--text-muted);">SPK (${ALL_SIZE} bytes)</span>
+          <span class="spk-label">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <span><strong>Universal (noarch)</strong> — Recommended for DSM 7 models (x86_64 and ARM64)</span>
+          </span>
+          <span class="spk-meta">${ALL_HR} · SPK</span>
         </a>
         <a class="spk-link" href="packages/syndirstat/syn-dirstat-x86_64-1.0.0.spk">
-          <span>📦 <strong>x86_64</strong> — Intel / AMD 64-bit</span>
-          <span style="color: var(--text-muted);">SPK (${X86_SIZE} bytes)</span>
+          <span class="spk-label">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <span><strong>x86_64</strong> — Intel and AMD 64-bit NAS models</span>
+          </span>
+          <span class="spk-meta">${X86_HR} · SPK</span>
         </a>
         <a class="spk-link" href="packages/syndirstat/syn-dirstat-arm64-1.0.0.spk">
-          <span>📦 <strong>ARM64</strong> — Realtek RTD1296 & ARM 64-bit</span>
-          <span style="color: var(--text-muted);">SPK (${ARM_SIZE} bytes)</span>
+          <span class="spk-label">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <span><strong>ARM64</strong> — Realtek RTD1296, RTD1619b, and ARM 64-bit models</span>
+          </span>
+          <span class="spk-meta">${ARM_HR} · SPK</span>
         </a>
       </div>
+
+      <p class="note">
+        Install manually by downloading an SPK above and uploading it under Package Center &rarr; Manual Install.
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Package Center source setup</h2>
+      </div>
+      <ol class="steps">
+        <li>Log into Synology DSM (7.x) and open <strong>Package Center</strong>.</li>
+        <li>Open <strong>Settings</strong> &rarr; <strong>Package Sources</strong> &rarr; <strong>Add</strong>.</li>
+        <li>Name: <code>cpan.zip</code></li>
+        <li>Location: <code>https://cpan.zip</code></li>
+        <li>Click <strong>OK</strong>, then browse the <strong>Community</strong> tab.</li>
+      </ol>
     </div>
   </div>
 </body>

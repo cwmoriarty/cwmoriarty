@@ -1,34 +1,28 @@
 package scanner
 
 import (
-	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"syndirstat/internal/models"
 )
 
 func TestScannerBasicTraversal(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "syndirstat_test_*")
-	if err != nil {
-		t.Fatalf("failed creating temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
-	// Create test folder structure
 	subDir1 := filepath.Join(tempDir, "media")
 	subDir2 := filepath.Join(tempDir, "docs")
 	_ = os.MkdirAll(subDir1, 0755)
 	_ = os.MkdirAll(subDir2, 0755)
-
-	// Create test files
-	_ = os.WriteFile(filepath.Join(subDir1, "movie.mkv"), make([]byte, 1024*100), 0644) // 100KB
-	_ = os.WriteFile(filepath.Join(subDir1, "song.mp3"), make([]byte, 1024*50), 0644)   // 50KB
-	_ = os.WriteFile(filepath.Join(subDir2, "report.pdf"), make([]byte, 1024*25), 0644) // 25KB
-	_ = os.WriteFile(filepath.Join(tempDir, "root.txt"), make([]byte, 1024*10), 0644)   // 10KB
-
-	// Create an empty folder
 	_ = os.MkdirAll(filepath.Join(tempDir, "empty"), 0755)
+
+	_ = os.WriteFile(filepath.Join(subDir1, "movie.mkv"), make([]byte, 1024*100), 0644)
+	_ = os.WriteFile(filepath.Join(subDir1, "song.mp3"), make([]byte, 1024*50), 0644)
+	_ = os.WriteFile(filepath.Join(subDir2, "report.pdf"), make([]byte, 1024*25), 0644)
+	_ = os.WriteFile(filepath.Join(tempDir, "root.txt"), make([]byte, 1024*10), 0644)
 
 	s := NewScanner()
 	snapshot, err := s.ScanPath(tempDir)
@@ -39,33 +33,27 @@ func TestScannerBasicTraversal(t *testing.T) {
 	if snapshot.TotalFiles != 4 {
 		t.Errorf("expected 4 files, got %d", snapshot.TotalFiles)
 	}
+	if snapshot.TotalDirs != 3 {
+		t.Errorf("expected 3 subdirs, got %d", snapshot.TotalDirs)
+	}
 
 	expectedBytes := int64(1024 * (100 + 50 + 25 + 10))
 	if snapshot.TotalBytes != expectedBytes {
 		t.Errorf("expected %d bytes, got %d", expectedBytes, snapshot.TotalBytes)
 	}
 
-	// Verify extensions
-	extCount := len(snapshot.Extensions)
-	if extCount < 4 {
-		t.Errorf("expected at least 4 extensions, got %d", extCount)
+	if len(snapshot.Extensions) != 4 {
+		t.Errorf("expected 4 extensions, got %d", len(snapshot.Extensions))
 	}
 }
 
 func TestScannerSymlinkAvoidance(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "syndirstat_symlink_test_*")
-	if err != nil {
-		t.Fatalf("failed creating temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
 	realDir := filepath.Join(tempDir, "real")
 	_ = os.MkdirAll(realDir, 0755)
 	_ = os.WriteFile(filepath.Join(realDir, "file.bin"), make([]byte, 2048), 0644)
-
-	// Create recursive symlink
-	symlinkPath := filepath.Join(tempDir, "loop")
-	_ = os.Symlink(tempDir, symlinkPath)
+	_ = os.Symlink(tempDir, filepath.Join(tempDir, "loop"))
 
 	s := NewScanner()
 	snapshot, err := s.ScanPath(tempDir)
@@ -73,39 +61,124 @@ func TestScannerSymlinkAvoidance(t *testing.T) {
 		t.Fatalf("ScanPath failed with symlink: %v", err)
 	}
 
-	// Should scan only 1 file and not hang or count loop
 	if snapshot.TotalFiles != 1 {
 		t.Errorf("expected 1 file, got %d", snapshot.TotalFiles)
 	}
 }
 
-func TestScannerCancellation(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "syndirstat_cancel_test_*")
-	if err != nil {
-		t.Fatalf("failed creating temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
+func TestScannerHardlinkDeduplication(t *testing.T) {
+	tempDir := t.TempDir()
+	orig := filepath.Join(tempDir, "orig.dat")
+	link := filepath.Join(tempDir, "hardlink.dat")
 
-	for i := 0; i < 50; i++ {
-		p := filepath.Join(tempDir, "dir", filepath.Base(tempDir))
-		_ = os.MkdirAll(p, 0755)
-		_ = os.WriteFile(filepath.Join(p, "test.dat"), []byte("data"), 0644)
+	data := make([]byte, 64*1024)
+	if err := os.WriteFile(orig, data, 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	if err := os.Link(orig, link); err != nil {
+		t.Skipf("hardlinks unsupported in temp filesystem: %v", err)
 	}
 
 	s := NewScanner()
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cancelFunc = cancel
-	s.active = true
-	cancel() // Cancel immediately
-
-	s.mu.Lock()
-	s.active = false
-	s.mu.Unlock()
-
-	// Verify active is false
-	if s.IsActive() {
-		t.Errorf("scanner should not be active")
+	snapshot, err := s.ScanPath(tempDir)
+	if err != nil {
+		t.Fatalf("ScanPath failed: %v", err)
 	}
-	_ = ctx
-	_ = time.Second
+
+	if snapshot.TotalFiles != 2 {
+		t.Fatalf("expected 2 logical file entries, got %d", snapshot.TotalFiles)
+	}
+	if snapshot.TotalBytes != int64(2*len(data)) {
+		t.Errorf("expected logical bytes %d, got %d", 2*len(data), snapshot.TotalBytes)
+	}
+	// Physical allocated space should count the shared inode only once
+	if snapshot.TotalAllocated > int64(len(data)+8192) {
+		t.Errorf("expected deduplicated allocated bytes near %d, got %d", len(data), snapshot.TotalAllocated)
+	}
+}
+
+func TestScannerSkipsSynologySnapshots(t *testing.T) {
+	tempDir := t.TempDir()
+	liveDir := filepath.Join(tempDir, "docs")
+	snapDir := filepath.Join(tempDir, "#snapshot", "GMT+00-2026.11.01")
+	_ = os.MkdirAll(liveDir, 0755)
+	_ = os.MkdirAll(snapDir, 0755)
+
+	_ = os.WriteFile(filepath.Join(liveDir, "a.txt"), make([]byte, 1024), 0644)
+	_ = os.WriteFile(filepath.Join(snapDir, "a.txt"), make([]byte, 1024), 0644)
+
+	s := NewScanner()
+	snapshot, err := s.ScanPathWithOptions(tempDir, models.ScanOptions{SkipSnapshots: true, OneFilesystem: true})
+	if err != nil {
+		t.Fatalf("ScanPathWithOptions failed: %v", err)
+	}
+	if snapshot.TotalFiles != 1 || snapshot.TotalBytes != 1024 {
+		t.Errorf("expected snapshot files skipped (1 file, 1024B), got %d files, %dB", snapshot.TotalFiles, snapshot.TotalBytes)
+	}
+}
+
+func TestScannerCancellation(t *testing.T) {
+	tempDir := t.TempDir()
+
+	// Create enough directories/files so cancellation interrupts mid-walk
+	for i := 0; i < 40; i++ {
+		p := filepath.Join(tempDir, fmt.Sprintf("dir_%02d", i))
+		_ = os.MkdirAll(p, 0755)
+		for j := 0; j < 25; j++ {
+			_ = os.WriteFile(filepath.Join(p, fmt.Sprintf("f_%02d.dat", j)), []byte("data"), 0644)
+		}
+	}
+
+	s := NewScanner()
+	ch := s.SubscribeProgress()
+	defer s.UnsubscribeProgress(ch)
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := s.ScanPath(tempDir)
+		errCh <- err
+	}()
+
+	// Wait briefly until scan starts, then cancel
+	deadline := time.After(2 * time.Second)
+	for !s.IsActive() {
+		select {
+		case <-deadline:
+			// Scan may have completed very quickly on fast NVMe; check errCh
+			select {
+			case err := <-errCh:
+				if err != nil && err != ErrScanCancelled {
+					t.Fatalf("unexpected scan error: %v", err)
+				}
+				return
+			default:
+			}
+		case <-time.After(1 * time.Millisecond):
+		}
+	}
+	s.Cancel()
+
+	err := <-errCh
+	if err != nil && err != ErrScanCancelled {
+		t.Errorf("expected nil or ErrScanCancelled, got %v", err)
+	}
+	if s.IsActive() {
+		t.Errorf("scanner should be inactive after completion/cancellation")
+	}
+}
+
+func TestExtractExtension(t *testing.T) {
+	cases := map[string]string{
+		"video.MKV":                    ".mkv",
+		".gitignore":                   "[no extension]",
+		"README":                       "[no extension]",
+		"archive.tar.gz":               ".gz",
+		"file.with a very long ext":    "[no extension]",
+		"file.extensiontoolonghere123": "[no extension]",
+	}
+	for input, want := range cases {
+		if got := extractExtension(input); got != want {
+			t.Errorf("extractExtension(%q) = %q, want %q", input, got, want)
+		}
+	}
 }

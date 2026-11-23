@@ -1,18 +1,22 @@
 import React, { useState, useMemo } from 'react';
+import { ArrowDown, ArrowUp, FileText } from 'lucide-react';
 import { FileNode } from '../types';
-import { formatBytes } from '../api/client';
+import { formatBytes, getExtensionColor } from '../api/client';
 
 interface FileListProps {
   rootNode: FileNode | null;
 }
+
+type SortKey = 'name' | 'ext' | 'size' | 'allocated' | 'mtime';
 
 export const FileList: React.FC<FileListProps> = ({ rootNode }) => {
   const [filterText, setFilterText] = useState('');
   const [extFilter, setExtFilter] = useState('');
   const [minSizeMB, setMinSizeMB] = useState<number>(0);
   const [limit, setLimit] = useState(200);
+  const [sortBy, setSortBy] = useState<SortKey>('size');
+  const [sortAsc, setSortAsc] = useState(false);
 
-  // Collect all files from tree
   const allFiles = useMemo(() => {
     if (!rootNode) return [];
     const list: FileNode[] = [];
@@ -27,19 +31,76 @@ export const FileList: React.FC<FileListProps> = ({ rootNode }) => {
     return list;
   }, [rootNode]);
 
-  // Filter & Sort
-  const filteredFiles = useMemo(() => {
+  const { visibleFiles, totalMatches } = useMemo(() => {
     const minBytes = minSizeMB * 1024 * 1024;
-    return allFiles
-      .filter((f) => {
-        if (f.size < minBytes) return false;
-        if (extFilter && f.ext !== extFilter) return false;
-        if (filterText && !f.name.toLowerCase().includes(filterText.toLowerCase())) return false;
-        return true;
-      })
-      .sort((a, b) => b.size - a.size)
-      .slice(0, limit);
-  }, [allFiles, filterText, extFilter, minSizeMB, limit]);
+    const normFilter = filterText.trim().toLowerCase();
+    let normExt = extFilter.trim().toLowerCase();
+    if (normExt && !normExt.startsWith('.') && normExt !== '[no extension]') {
+      normExt = `.${normExt}`;
+    }
+
+    const matched = allFiles.filter((f) => {
+      if (f.size < minBytes) return false;
+      if (normExt && (f.ext || '[no extension]').toLowerCase() !== normExt) return false;
+      if (normFilter && !f.name.toLowerCase().includes(normFilter) && !f.path.toLowerCase().includes(normFilter)) {
+        return false;
+      }
+      return true;
+    });
+
+    matched.sort((a, b) => {
+      let cmp = 0;
+      switch (sortBy) {
+        case 'name':
+          cmp = (a.name || '').localeCompare(b.name || '');
+          break;
+        case 'ext':
+          cmp = (a.ext || '').localeCompare(b.ext || '');
+          break;
+        case 'size':
+          cmp = a.size - b.size;
+          break;
+        case 'allocated':
+          cmp = (a.allocated ?? a.size) - (b.allocated ?? b.size);
+          break;
+        case 'mtime':
+          cmp = (a.mtime || 0) - (b.mtime || 0);
+          break;
+      }
+      return sortAsc ? cmp : -cmp;
+    });
+
+    return {
+      visibleFiles: matched.slice(0, limit),
+      totalMatches: matched.length,
+    };
+  }, [allFiles, filterText, extFilter, minSizeMB, limit, sortBy, sortAsc]);
+
+  const handleSort = (col: SortKey) => {
+    if (sortBy === col) {
+      setSortAsc(!sortAsc);
+    } else {
+      setSortBy(col);
+      setSortAsc(col === 'name' || col === 'ext');
+    }
+  };
+
+  const SortIcon = ({ col }: { col: SortKey }) => {
+    if (sortBy !== col) return null;
+    return sortAsc ? <ArrowUp size={12} strokeWidth={1.75} /> : <ArrowDown size={12} strokeWidth={1.75} />;
+  };
+
+  if (!rootNode) {
+    return (
+      <div className="empty-state">
+        <FileText size={28} strokeWidth={1.5} />
+        <div className="empty-state-title">No scan loaded</div>
+        <div className="empty-state-desc">
+          Run a scan to inspect and filter the largest individual files on your storage pool.
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="table-view-container">
@@ -47,60 +108,102 @@ export const FileList: React.FC<FileListProps> = ({ rootNode }) => {
         <input
           type="search"
           className="dsm-input"
-          placeholder="Search by filename..."
+          placeholder="Search files"
           value={filterText}
-          onChange={(e) => setFilterText(e.target.value)}
+          onChange={(e) => {
+            setFilterText(e.target.value);
+            setLimit(200);
+          }}
         />
         <input
           type="text"
           className="dsm-input"
-          style={{ width: '110px' }}
-          placeholder="Ext (e.g. .mkv)"
+          style={{ width: '136px' }}
+          placeholder="Ext (.mkv)"
           value={extFilter}
-          onChange={(e) => setExtFilter(e.target.value)}
+          onChange={(e) => {
+            setExtFilter(e.target.value);
+            setLimit(200);
+          }}
         />
         <select
           className="dsm-select"
           value={minSizeMB}
-          onChange={(e) => setMinSizeMB(Number(e.target.value))}
+          onChange={(e) => {
+            setMinSizeMB(Number(e.target.value));
+            setLimit(200);
+          }}
+          aria-label="Minimum file size"
         >
-          <option value={0}>Any Size</option>
-          <option value={10}>&gt; 10 MB</option>
-          <option value={100}>&gt; 100 MB</option>
-          <option value={1024}>&gt; 1 GB</option>
-          <option value={10240}>&gt; 10 GB</option>
+          <option value={0}>Any size</option>
+          <option value={10}>Over 10 MB</option>
+          <option value={100}>Over 100 MB</option>
+          <option value={1024}>Over 1 GB</option>
+          <option value={10240}>Over 10 GB</option>
         </select>
-        <span className="text-muted" style={{ fontSize: '12px' }}>
-          Top {filteredFiles.length} largest files
+        <span className="text-muted tabular" style={{ fontSize: '12px' }}>
+          Showing {visibleFiles.length.toLocaleString()} of {totalMatches.toLocaleString()} files
         </span>
       </div>
 
-      <div tabIndex={0} role="region" aria-label="Top Files" className="table-scroll-wrapper">
+      <div tabIndex={0} role="region" aria-label="Files list" className="table-scroll-wrapper">
         <table className="dsm-table">
           <thead>
             <tr>
-              <th>File Name</th>
+              <th className="sortable" onClick={() => handleSort('name')}>
+                <span className="th-inner">File name <SortIcon col="name" /></span>
+              </th>
               <th>Path</th>
-              <th style={{ width: '80px' }}>Type</th>
-              <th style={{ width: '100px' }}>Size</th>
-              <th style={{ width: '100px' }}>Allocated</th>
-              <th style={{ width: '130px' }}>Modified</th>
+              <th style={{ width: '120px' }} className="sortable" onClick={() => handleSort('ext')}>
+                <span className="th-inner">Type <SortIcon col="ext" /></span>
+              </th>
+              <th style={{ width: '108px' }} className="sortable num" onClick={() => handleSort('size')}>
+                <span className="th-inner">Size <SortIcon col="size" /></span>
+              </th>
+              <th style={{ width: '108px' }} className="sortable num" onClick={() => handleSort('allocated')}>
+                <span className="th-inner">Allocated <SortIcon col="allocated" /></span>
+              </th>
+              <th style={{ width: '112px' }} className="sortable num" onClick={() => handleSort('mtime')}>
+                <span className="th-inner">Modified <SortIcon col="mtime" /></span>
+              </th>
             </tr>
           </thead>
           <tbody>
-            {filteredFiles.map((file) => (
+            {visibleFiles.map((file) => (
               <tr key={file.path}>
-                <td><strong>{file.name}</strong></td>
+                <td>{file.name}</td>
                 <td className="mono text-muted" title={file.path}>{file.path}</td>
-                <td><span className="tag-ext">{file.ext || '-'}</span></td>
-                <td><strong>{formatBytes(file.size)}</strong></td>
-                <td className="text-muted">{formatBytes(file.allocated || file.size)}</td>
-                <td className="text-muted">{new Date(file.mtime * 1000).toLocaleDateString()}</td>
+                <td>
+                  <span className="tag-ext">
+                    <span className="color-dot" style={{ backgroundColor: getExtensionColor(file.ext) }} />
+                    {file.ext || '—'}
+                  </span>
+                </td>
+                <td className="num tabular">{formatBytes(file.size)}</td>
+                <td className="num tabular text-muted">{formatBytes(file.allocated ?? file.size)}</td>
+                <td className="num tabular text-muted">
+                  {file.mtime ? new Date(file.mtime * 1000).toLocaleDateString() : '—'}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {totalMatches > visibleFiles.length && (
+        <div className="table-footer-bar">
+          <span className="tabular">
+            {(totalMatches - visibleFiles.length).toLocaleString()} additional matching files hidden
+          </span>
+          <button
+            type="button"
+            className="dsm-btn dsm-btn-sm"
+            onClick={() => setLimit((l) => l + 200)}
+          >
+            Load 200 more
+          </button>
+        </div>
+      )}
     </div>
   );
 };

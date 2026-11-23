@@ -1,76 +1,76 @@
-# SynDirStat 🌳💾
-### Free, Open-Source Native Synology DSM 7 Storage Analysis Application
+# SynDirStat
 
-**SynDirStat** brings the blazing speed and iconic visual cushion treemap of **WinDirStat**, **WizTree**, **SequoiaView**, and **SpaceSniffer** natively into **Synology DiskStation Manager (DSM 7.x & 6.x)**.
+Native storage visualization and analysis package for Synology DiskStation Manager (DSM 7).
 
-It runs directly on your Synology NAS as a standalone, self-contained binary with **zero external dependencies** (no Docker, Python, or Node.js required on the NAS).
-
----
-
-## 🌟 Key Features
-
-- **Squarified & Cushion Treemap Visualization**:
-  - Squarified treemap layout using D3.js.
-  - Optional **Cushion Treemap** mode (parabolic 3D ridge illumination inspired by SequoiaView and WinDirStat).
-  - Smooth interactive zoom, breadcrumbs navigation, and hover tooltips.
-  - Color coding by file extension, folder branch, or tree depth.
-- **Historical Storage Snapshots & Comparisons**:
-  - Persists full filesystem scans locally in an embedded SQLite database.
-  - **Scan Diffing Engine**: Compare any two scans to identify newly created files, deleted files, modified files, and growing or shrinking directory trees.
-  - Tracks volume expansion and growth trends over time.
-- **High-Performance Filesystem Scanner**:
-  - High-speed concurrent POSIX traversal using pure Go (`os.ReadDir` & `getdents64`).
-  - Distinguishes **logical file size** from **actual physical block allocation**.
-  - Accounts for Btrfs copy-on-write (CoW) snapshots, shared extents, and transparent compression.
-  - Symlink safety (prevents recursion loops) and permission error handling.
-  - Real-time Server-Sent Events (SSE) telemetry (scan speed, file count, current path).
-- **Native DSM 7 Integration**:
-  - Authentic Synology DSM 7 window design, dark & light themes, and desktop launcher icon.
-  - Full Package Center integration with automatic updates via the community repository.
-  - Strict security privilege separation (`conf/privilege`).
-  - Read-only analysis: does not modify or delete user data. Zero telemetry.
+**SynDirStat** inspects Synology volumes using concurrent POSIX traversal, maps directory trees into interactive squarified and cushion treemaps, and stores compressed SQLite scan snapshots for historical change analysis.
 
 ---
 
-## 🚀 Installation via Synology Package Center
+## Features
 
-### Add Community Repository:
+- **Squarified and Cushion Treemaps**:
+  - D3 squarified layout rendered with two-layer Canvas caching for responsive hover and zoom.
+  - Configurable 3D cushion ridge shading or flat tiles, colored by file extension, folder branch, or tree depth.
+  - Breadcrumb navigation, step-in folder zoom, and instant view filtering.
+- **Historical Snapshots and Comparison**:
+  - Stores gzip-compressed directory snapshots in an embedded SQLite WAL database.
+  - Compares any two snapshots to list growing directories, shrinking directories, created files, deleted files, and modified files.
+  - Configurable snapshot retention limits and manual pruning.
+- **Concurrent Filesystem Scanner**:
+  - Bounded parallel traversal using `os.ReadDir` with lock-free atomic telemetry over SSE.
+  - Tracks both logical file size and physical disk allocation with hardlink inode deduplication.
+  - Skips `#snapshot` / `@sharesnap` trees and stays on a single filesystem by default to avoid double-counting.
+- **Native DSM 7 Package**:
+  - Self-contained Go binary with embedded React frontend (`CGO_ENABLED=0`), zero runtime dependencies.
+  - Runs unprivileged under Synology `package` permissions (`conf/privilege`).
+  - Export full scan snapshots as CSV or JSON.
+
+---
+
+## Installation on Synology DSM
+
+### Manual Install (Direct SPK)
+1. Download `syn-dirstat-all-1.0.0.spk` (universal x86_64 + ARM64) from [https://cpan.zip](https://cpan.zip).
+2. Open **Package Center** in DSM and click **Manual Install**.
+3. Upload the `.spk` file and complete the wizard.
+
+### Community Package Source
 1. Open **Package Center** in DSM.
-2. Click **Settings** (top right) ➔ **Package Sources** ➔ **Add**.
+2. Go to **Settings** -> **Package Sources** -> **Add**.
 3. Enter:
-   - **Name**: `SynDirStat Community`
-   - **Location**: `https://cwmoriarty.github.io/cpan.zip/`
-4. Click **OK**.
-5. Switch to the **Community** tab in Package Center and click **Install** next to **SynDirStat**.
+   - **Name**: `cpan.zip`
+   - **Location**: `https://cpan.zip`
+4. Click **OK**, switch to the **Community** tab, and install **SynDirStat**.
 
 ---
 
-## 🛠️ Build & Development
+## Build and Development
 
-### Prerequisites:
+### Prerequisites
 - Go 1.22+
 - Node.js 18+
+- Python 3 (for POSIX GNU tar SPK assembly)
 
-### Compile Everything:
+### Compile Binaries and SPK Packages
 ```bash
-# Build React frontend, embed assets, and compile Go binaries for amd64 & arm64
-./syndirstat/scripts/build.sh
+# Build React frontend, embed assets, and compile Go binaries for amd64, arm64, and local host
+./scripts/build.sh
 
 # Assemble Synology SPK packages
-./syndirstat/scripts/package.sh
+./scripts/package.sh
 
-# Update community package repository index & checksums
-./syndirstat/scripts/update-repo.sh
+# Update community package repository feed and landing page
+./scripts/update-repo.sh
 ```
 
-### Run Tests:
+### Run Tests
 ```bash
-cd syndirstat/backend
-go test -v ./...
+cd backend
+go test -race -v ./...
 ```
 
 ---
 
-## 📄 License
+## License
 
-MIT License. Designed with ❤️ for the Synology and open-source communities.
+MIT License.

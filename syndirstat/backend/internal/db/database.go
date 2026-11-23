@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -80,6 +81,7 @@ func (d *Database) migrate() error {
 		total_dirs INTEGER NOT NULL,
 		duration_secs REAL NOT NULL,
 		extensions_json TEXT,
+		volume_info_json TEXT,
 		tree_gzip BLOB NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS idx_snapshots_created ON snapshots(created_at DESC);
@@ -90,7 +92,52 @@ func (d *Database) migrate() error {
 		value TEXT NOT NULL
 	);
 	`
-	_, err := d.db.Exec(schema)
+	if _, err := d.db.Exec(schema); err != nil {
+		return err
+	}
+
+	// Safe migration for pre-existing databases missing volume_info_json
+	if _, err := d.db.Exec("ALTER TABLE snapshots ADD COLUMN volume_info_json TEXT"); err != nil {
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	return nil
+}
+
+// GetSettings retrieves persisted AppSettings or returns defaults.
+func (d *Database) GetSettings() (models.AppSettings, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	settings := models.DefaultSettings()
+	var raw string
+	err := d.db.QueryRow("SELECT value FROM settings WHERE key = 'app_settings'").Scan(&raw)
+	if err == sql.ErrNoRows {
+		return settings, nil
+	}
+	if err != nil {
+		return settings, err
+	}
+	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		return models.DefaultSettings(), nil
+	}
+	return settings, nil
+}
+
+// SaveSettings persists AppSettings as JSON in SQLite.
+func (d *Database) SaveSettings(s models.AppSettings) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	_, err = d.db.Exec(
+		"INSERT INTO settings (key, value) VALUES ('app_settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		string(raw),
+	)
 	return err
 }
 
@@ -122,17 +169,23 @@ func (d *Database) SaveSnapshot(s *models.ScanSnapshot) (string, error) {
 	}
 
 	extsJSON, _ := json.Marshal(s.Extensions)
+	var volJSON string
+	if s.VolumeInfo != nil {
+		if vb, err := json.Marshal(s.VolumeInfo); err == nil {
+			volJSON = string(vb)
+		}
+	}
 
 	query := `
 	INSERT INTO snapshots (
 		id, created_at, volume_path, root_path, total_bytes, total_allocated,
-		total_files, total_dirs, duration_secs, extensions_json, tree_gzip
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+		total_files, total_dirs, duration_secs, extensions_json, volume_info_json, tree_gzip
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`
 	_, err = d.db.Exec(
 		query,
 		s.ID,
-		s.CreatedAt.Format(time.RFC3339),
+		s.CreatedAt.UTC().Format(time.RFC3339),
 		s.VolumePath,
 		s.RootPath,
 		s.TotalBytes,
@@ -141,6 +194,7 @@ func (d *Database) SaveSnapshot(s *models.ScanSnapshot) (string, error) {
 		s.TotalDirs,
 		s.DurationSecs,
 		string(extsJSON),
+		volJSON,
 		buf.Bytes(),
 	)
 	if err != nil {
@@ -171,7 +225,7 @@ func (d *Database) ListSnapshots(limit int) ([]models.SnapshotSummary, error) {
 	}
 	defer rows.Close()
 
-	var summaries []models.SnapshotSummary
+	summaries := []models.SnapshotSummary{}
 	for rows.Next() {
 		var s models.SnapshotSummary
 		var createdAtStr string
@@ -184,6 +238,9 @@ func (d *Database) ListSnapshots(limit int) ([]models.SnapshotSummary, error) {
 		s.CreatedAt, _ = time.Parse(time.RFC3339, createdAtStr)
 		summaries = append(summaries, s)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	return summaries, nil
 }
@@ -195,20 +252,20 @@ func (d *Database) GetSnapshot(id string) (*models.ScanSnapshot, error) {
 
 	query := `
 	SELECT id, created_at, volume_path, root_path, total_bytes, total_allocated,
-	       total_files, total_dirs, duration_secs, extensions_json, tree_gzip
+	       total_files, total_dirs, duration_secs, COALESCE(extensions_json, ''), COALESCE(volume_info_json, ''), tree_gzip
 	FROM snapshots
 	WHERE id = ?;
 	`
 	row := d.db.QueryRow(query, id)
 
 	var s models.ScanSnapshot
-	var createdAtStr, extsJSON string
+	var createdAtStr, extsJSON, volJSON string
 	var gzipData []byte
 
 	if err := row.Scan(
 		&s.ID, &createdAtStr, &s.VolumePath, &s.RootPath,
 		&s.TotalBytes, &s.TotalAllocated, &s.TotalFiles, &s.TotalDirs,
-		&s.DurationSecs, &extsJSON, &gzipData,
+		&s.DurationSecs, &extsJSON, &volJSON, &gzipData,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("snapshot not found: %s", id)
@@ -217,7 +274,15 @@ func (d *Database) GetSnapshot(id string) (*models.ScanSnapshot, error) {
 	}
 
 	s.CreatedAt, _ = time.Parse(time.RFC3339, createdAtStr)
-	_ = json.Unmarshal([]byte(extsJSON), &s.Extensions)
+	if extsJSON != "" {
+		_ = json.Unmarshal([]byte(extsJSON), &s.Extensions)
+	}
+	if volJSON != "" {
+		var vol models.VolumeInfo
+		if err := json.Unmarshal([]byte(volJSON), &vol); err == nil {
+			s.VolumeInfo = &vol
+		}
+	}
 
 	// Decompress tree
 	gr, err := gzip.NewReader(bytes.NewReader(gzipData))
@@ -258,12 +323,13 @@ func (d *Database) PruneRetention(maxDays int, maxCount int) (int64, error) {
 
 	// Prune by date
 	if maxDays > 0 {
-		cutoff := time.Now().AddDate(0, 0, -maxDays).Format(time.RFC3339)
+		cutoff := time.Now().UTC().AddDate(0, 0, -maxDays).Format(time.RFC3339)
 		res, err := d.db.Exec("DELETE FROM snapshots WHERE created_at < ?", cutoff)
-		if err == nil {
-			n, _ := res.RowsAffected()
-			deletedCount += n
+		if err != nil {
+			return deletedCount, err
 		}
+		n, _ := res.RowsAffected()
+		deletedCount += n
 	}
 
 	// Prune by count
@@ -274,10 +340,11 @@ func (d *Database) PruneRetention(maxDays int, maxCount int) (int64, error) {
 		);
 		`
 		res, err := d.db.Exec(query, maxCount)
-		if err == nil {
-			n, _ := res.RowsAffected()
-			deletedCount += n
+		if err != nil {
+			return deletedCount, err
 		}
+		n, _ := res.RowsAffected()
+		deletedCount += n
 	}
 
 	return deletedCount, nil
@@ -304,9 +371,9 @@ func (d *Database) CompareSnapshots(baseID, targetID string) (*models.Comparison
 	targetDirs := make(map[string]*models.FileNode)
 	indexTree(target.Root, targetFiles, targetDirs)
 
-	var createdFiles []models.ChangedFile
-	var deletedFiles []models.ChangedFile
-	var modifiedFiles []models.ChangedFile
+	createdFiles := []models.ChangedFile{}
+	deletedFiles := []models.ChangedFile{}
+	modifiedFiles := []models.ChangedFile{}
 
 	// Detect created and modified files
 	for path, targetFile := range targetFiles {
@@ -356,8 +423,8 @@ func (d *Database) CompareSnapshots(baseID, targetID string) (*models.Comparison
 	}
 
 	// Detect growing and shrinking directories
-	var growingDirs []models.ChangedDirectory
-	var shrinkingDirs []models.ChangedDirectory
+	growingDirs := []models.ChangedDirectory{}
+	shrinkingDirs := []models.ChangedDirectory{}
 
 	for path, targetDir := range targetDirs {
 		baseDir, exists := baseDirs[path]

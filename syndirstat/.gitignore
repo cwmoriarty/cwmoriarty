@@ -1,5 +1,6 @@
 # Binaries and build outputs
 build/work_*
+backend/syndirstat
 *.tmp
 __pycache__/
 *.pyc

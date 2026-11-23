@@ -1,127 +1,155 @@
 import React from 'react';
-import { ScanSnapshot, VolumeInfo } from '../types';
-import { formatBytes } from '../api/client';
+import { ArrowRight, Download, FolderTree, Grid2x2 } from 'lucide-react';
+import { ScanSnapshot, ViewTab, VolumeInfo } from '../types';
+import { findMatchingVolume, formatBytes, getExportUrl } from '../api/client';
 
 interface OverviewProps {
   snapshot: ScanSnapshot | null;
   volumes: VolumeInfo[];
   selectedPath: string;
-  onNavigateTab: (tab: any) => void;
+  onNavigateTab: (tab: ViewTab) => void;
 }
 
-export const Overview: React.FC<OverviewProps> = ({ snapshot, volumes, selectedPath, onNavigateTab }) => {
-  const currentVol = volumes.find(v => selectedPath.startsWith(v.mount_path)) || volumes[0];
+export const Overview: React.FC<OverviewProps> = ({
+  snapshot,
+  volumes,
+  selectedPath,
+  onNavigateTab,
+}) => {
+  const currentVol = findMatchingVolume(volumes, snapshot?.root_path || selectedPath) || snapshot?.volume_info;
+  const volLabel = currentVol
+    ? `${currentVol.name} · ${currentVol.mount_path}`
+    : 'No volume detected';
+  const fsLabel =
+    currentVol?.filesystem_type && currentVol.filesystem_type !== 'unknown'
+      ? currentVol.filesystem_type.toUpperCase()
+      : 'Unknown';
 
   return (
     <div className="overview-container">
-      {/* Top Storage Metric Cards */}
       <div className="metrics-grid">
         <div className="metric-card">
-          <div className="metric-title">Volume Capacity</div>
-          <div className="metric-val">{currentVol ? formatBytes(currentVol.total_bytes) : '-'}</div>
+          <div className="metric-title">Volume capacity</div>
+          <div className="metric-val">{currentVol ? formatBytes(currentVol.total_bytes) : '—'}</div>
+          <div className="metric-sub" title={volLabel}>
+            {volLabel}
+          </div>
+        </div>
+
+        <div className="metric-card">
+          <div className="metric-title">Used volume space</div>
+          <div className="metric-val text-accent">
+            {currentVol ? formatBytes(currentVol.used_bytes) : '—'}
+          </div>
+          <div className="metric-sub tabular">
+            {currentVol ? `${currentVol.percent_used.toFixed(1)}% of capacity` : '—'}
+          </div>
+        </div>
+
+        <div className="metric-card">
+          <div className="metric-title">Available space</div>
+          <div className="metric-val text-positive">
+            {currentVol ? formatBytes(currentVol.free_bytes) : '—'}
+          </div>
+          <div className="metric-sub">Free to unprivileged users</div>
+        </div>
+
+        <div className="metric-card">
+          <div className="metric-title">Filesystem</div>
+          <div className="metric-val">{fsLabel}</div>
           <div className="metric-sub">
-            {currentVol ? `${currentVol.name} (${currentVol.mount_path})` : 'No volume'}
+            {currentVol?.is_synology ? 'Synology volume' : 'Local mount'}
           </div>
-        </div>
-
-        <div className="metric-card">
-          <div className="metric-title">Used Volume Space</div>
-          <div className="metric-val text-primary">{currentVol ? formatBytes(currentVol.used_bytes) : '-'}</div>
-          <div className="metric-sub">
-            {currentVol ? `${currentVol.percent_used.toFixed(1)}% occupied` : '-'}
-          </div>
-        </div>
-
-        <div className="metric-card">
-          <div className="metric-title">Free Volume Space</div>
-          <div className="metric-val text-success">{currentVol ? formatBytes(currentVol.free_bytes) : '-'}</div>
-          <div className="metric-sub">Available for new storage</div>
-        </div>
-
-        <div className="metric-card">
-          <div className="metric-title">Filesystem Engine</div>
-          <div className="metric-val" style={{ textTransform: 'uppercase' }}>
-            {currentVol?.filesystem_type || 'Btrfs'}
-          </div>
-          <div className="metric-sub">Synology DSM Optimized</div>
         </div>
       </div>
 
-      {/* Scan Statistics & Storage Consumption Discrepancy Note */}
       <div className="overview-split">
         <div className="panel-box">
-          <h3>Latest Scan Summary</h3>
+          <h3>Latest scan summary</h3>
           {snapshot ? (
-            <div className="summary-list">
-              <div className="summary-row">
-                <span>Scanned Root:</span>
-                <strong className="mono">{snapshot.root_path}</strong>
+            <>
+              <div className="summary-list">
+                <div className="summary-row">
+                  <span>Scanned root</span>
+                  <strong className="mono">{snapshot.root_path}</strong>
+                </div>
+                <div className="summary-row">
+                  <span>Total files</span>
+                  <strong className="tabular">{snapshot.total_files.toLocaleString()}</strong>
+                </div>
+                <div className="summary-row">
+                  <span>Total directories</span>
+                  <strong className="tabular">{snapshot.total_dirs.toLocaleString()}</strong>
+                </div>
+                <div className="summary-row">
+                  <span>Logical file size</span>
+                  <strong className="tabular">{formatBytes(snapshot.total_bytes)}</strong>
+                </div>
+                <div className="summary-row">
+                  <span>Physical block allocation</span>
+                  <strong className="tabular">{formatBytes(snapshot.total_allocated)}</strong>
+                </div>
+                <div className="summary-row">
+                  <span>Scan duration</span>
+                  <strong className="tabular">{snapshot.duration_secs.toFixed(2)}s</strong>
+                </div>
+                <div className="summary-row">
+                  <span>Captured</span>
+                  <strong className="tabular">{new Date(snapshot.created_at).toLocaleString()}</strong>
+                </div>
               </div>
-              <div className="summary-row">
-                <span>Total Files:</span>
-                <strong>{snapshot.total_files.toLocaleString()}</strong>
-              </div>
-              <div className="summary-row">
-                <span>Total Directories:</span>
-                <strong>{snapshot.total_dirs.toLocaleString()}</strong>
-              </div>
-              <div className="summary-row">
-                <span>Total Logical File Size:</span>
-                <strong>{formatBytes(snapshot.total_bytes)}</strong>
-              </div>
-              <div className="summary-row">
-                <span>Physical Block Allocation:</span>
-                <strong>{formatBytes(snapshot.total_allocated)}</strong>
-              </div>
-              <div className="summary-row">
-                <span>Scan Duration:</span>
-                <strong>{snapshot.duration_secs.toFixed(2)}s</strong>
-              </div>
-              <div className="summary-row">
-                <span>Scan Timestamp:</span>
-                <strong>{new Date(snapshot.created_at).toLocaleString()}</strong>
-              </div>
-              <div style={{ marginTop: '16px', display: 'flex', gap: '8px' }}>
-                <button className="dsm-btn dsm-btn-primary" onClick={() => onNavigateTab('treemap')}>
-                  Open Treemap ➔
+
+              <div className="summary-actions">
+                <button
+                  type="button"
+                  className="dsm-btn dsm-btn-primary"
+                  onClick={() => onNavigateTab('treemap')}
+                >
+                  <Grid2x2 size={15} strokeWidth={1.5} />
+                  <span>Treemap</span>
+                  <ArrowRight size={14} strokeWidth={1.5} />
                 </button>
-                <button className="dsm-btn" onClick={() => onNavigateTab('directories')}>
-                  Explore Directories
+                <button
+                  type="button"
+                  className="dsm-btn"
+                  onClick={() => onNavigateTab('directories')}
+                >
+                  <FolderTree size={15} strokeWidth={1.5} />
+                  <span>Directories</span>
                 </button>
+                <a className="dsm-btn" href={getExportUrl('csv', snapshot.id)}>
+                  <Download size={15} strokeWidth={1.5} />
+                  <span>CSV</span>
+                </a>
+                <a className="dsm-btn" href={getExportUrl('json', snapshot.id)}>
+                  <Download size={15} strokeWidth={1.5} />
+                  <span>JSON</span>
+                </a>
               </div>
-            </div>
+            </>
           ) : (
-            <div className="empty-notice">
-              <p>No active scan loaded. Select a target volume or folder and click <strong>Scan</strong>.</p>
-            </div>
+            <p className="text-secondary">
+              No scan loaded yet. Choose a volume or folder path in the toolbar and click Scan.
+            </p>
           )}
         </div>
 
-        {/* Filesystem Architecture & Btrfs Explanation Box */}
         <div className="panel-box">
-          <h3>Storage Consumption & Btrfs Insights</h3>
-          <div className="info-callout">
-            <p>
-              <strong>Logical Size vs. Physical Disk Consumption:</strong>
-            </p>
-            <p style={{ marginTop: '6px' }}>
-              Summing logical file sizes does <em>not</em> provide an exact measure of actual physical drive consumption on modern Synology DSM storage pools.
-            </p>
-            <ul style={{ paddingLeft: '20px', marginTop: '8px', lineHeight: '1.6' }}>
-              <li>
-                <strong>Btrfs Snapshots & Copy-on-Write (CoW):</strong> Files that are duplicated, snapshotted, or cloned share the same physical extents until modified.
-              </li>
-              <li>
-                <strong>Filesystem Compression:</strong> Transparent Btrfs zlib/zstd or LZO compression reduces the physical disk blocks consumed relative to uncompressed file length.
-              </li>
-              <li>
-                <strong>Small Files & Metadata:</strong> Small files (&lt; 2KB) may be stored directly inside metadata B-tree leaf nodes (inline extents), while block allocations for larger files round up to 4KB clusters.
-              </li>
-              <li>
-                <strong>DSM Recycle Bins (#recycle):</strong> Files deleted by network clients frequently remain inside hidden <code>#recycle</code> folders until explicitly purged.
-              </li>
-            </ul>
-          </div>
+          <h3>Logical vs physical disk accounting</h3>
+          <ul className="insight-list">
+            <li>
+              <strong>Hardlink deduplication:</strong> Shared inodes (such as media hardlinks or backup snapshots) are counted once in physical block allocation while preserving logical file sizes.
+            </li>
+            <li>
+              <strong>Btrfs CoW and compression:</strong> Copy-on-write clones and transparent zstd/zlib compression reduce physical blocks relative to apparent file byte length.
+            </li>
+            <li>
+              <strong>Snapshot isolation:</strong> Read-only <code>#snapshot</code> and <code>@sharesnap</code> trees are skipped by default so historical snapshots do not multiply reported usage.
+            </li>
+            <li>
+              <strong>Recycle bins:</strong> Deleted SMB/AFP files often remain inside <code>#recycle</code> folders until purged in DSM Control Panel.
+            </li>
+          </ul>
         </div>
       </div>
     </div>
