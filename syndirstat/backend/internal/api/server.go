@@ -2,6 +2,7 @@ package api
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -19,30 +20,42 @@ import (
 	"syndirstat/internal/dsm"
 	"syndirstat/internal/models"
 	"syndirstat/internal/scanner"
+	"syndirstat/internal/scheduler"
 )
 
 var unsafeFilenameRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
-// Server coordinates HTTP endpoints, database access, and scanning engines.
+// Server coordinates HTTP endpoints, database access, scheduling, and scanning engines.
 type Server struct {
 	scanner    *scanner.Scanner
 	db         *db.Database
+	scheduler  *scheduler.Scheduler
 	frontendFS fs.FS
 	mux        *http.ServeMux
 	version    string
 }
 
 // NewServer configures a new Server instance.
-func NewServer(scanner *scanner.Scanner, database *db.Database, frontendFS fs.FS) *Server {
+func NewServer(sc *scanner.Scanner, database *db.Database, frontendFS fs.FS) *Server {
 	s := &Server{
-		scanner:    scanner,
+		scanner:    sc,
 		db:         database,
 		frontendFS: frontendFS,
 		mux:        http.NewServeMux(),
 		version:    "1.0.0",
 	}
+	s.scheduler = scheduler.New(database, sc.IsActive, func(path string) error {
+		return s.ExecuteScan(path, nil)
+	})
 	s.registerRoutes()
 	return s
+}
+
+// StartScheduler launches the recurring background scan loop until ctx is cancelled.
+func (s *Server) StartScheduler(ctx context.Context) {
+	if s.scheduler != nil {
+		s.scheduler.Start(ctx)
+	}
 }
 
 // SetVersion sets the build version reported by /api/health.
@@ -63,6 +76,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/history/compare", s.handleHistoryCompare)
 	s.mux.HandleFunc("/api/history/prune", s.handleHistoryPrune)
 	s.mux.HandleFunc("/api/history/", s.handleHistoryItem)
+	s.mux.HandleFunc("/api/schedules", s.handleSchedules)
+	s.mux.HandleFunc("/api/schedules/", s.handleScheduleItem)
 	s.mux.HandleFunc("/api/settings", s.handleSettings)
 	s.mux.HandleFunc("/api/export", s.handleExport)
 	s.mux.HandleFunc("/api/health", s.handleHealth)
@@ -164,12 +179,49 @@ func (s *Server) handleVolumes(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ExecuteScan runs a synchronous scan, enriches volume/Btrfs metadata, persists the snapshot,
+// and applies configured retention limits.
+func (s *Server) ExecuteScan(targetPath string, optsOverride *models.ScanOptions) error {
+	settings := models.DefaultSettings()
+	if s.db != nil {
+		if loaded, err := s.db.GetSettings(); err == nil {
+			settings = loaded
+		}
+	}
+	opts := models.ScanOptions{
+		SkipSnapshots: settings.SkipSnapshots,
+		OneFilesystem: settings.OneFilesystem,
+	}
+	if optsOverride != nil {
+		opts = *optsOverride
+	}
+
+	_, err := s.scanner.ScanPathWithHook(targetPath, opts, func(snapshot *models.ScanSnapshot) {
+		if snapshot == nil {
+			return
+		}
+		volInfo := dsm.GetVolumeCapacity(targetPath)
+		snapshot.VolumeInfo = &volInfo
+		snapshot.BtrfsInfo = dsm.InspectBtrfs(targetPath, snapshot.VolumeInfo, snapshot.TotalAllocated)
+		if s.db != nil {
+			if snapshotID, saveErr := s.db.SaveSnapshot(snapshot); saveErr == nil {
+				snapshot.ID = snapshotID
+			}
+			if settings.RetentionDays > 0 || settings.MaxSnapshots > 0 {
+				_, _ = s.db.PruneRetention(settings.RetentionDays, settings.MaxSnapshots)
+			}
+		}
+	})
+	return err
+}
+
 func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req struct {
 		Path          string `json:"path"`
 		SkipSnapshots *bool  `json:"skip_snapshots,omitempty"`
@@ -201,40 +253,30 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	settings := models.DefaultSettings()
-	if s.db != nil {
-		if loaded, err := s.db.GetSettings(); err == nil {
-			settings = loaded
+	var optsOverride *models.ScanOptions
+	if req.SkipSnapshots != nil || req.OneFilesystem != nil {
+		settings := models.DefaultSettings()
+		if s.db != nil {
+			if loaded, err := s.db.GetSettings(); err == nil {
+				settings = loaded
+			}
 		}
-	}
-	opts := models.ScanOptions{
-		SkipSnapshots: settings.SkipSnapshots,
-		OneFilesystem: settings.OneFilesystem,
-	}
-	if req.SkipSnapshots != nil {
-		opts.SkipSnapshots = *req.SkipSnapshots
-	}
-	if req.OneFilesystem != nil {
-		opts.OneFilesystem = *req.OneFilesystem
+		o := models.ScanOptions{
+			SkipSnapshots: settings.SkipSnapshots,
+			OneFilesystem: settings.OneFilesystem,
+		}
+		if req.SkipSnapshots != nil {
+			o.SkipSnapshots = *req.SkipSnapshots
+		}
+		if req.OneFilesystem != nil {
+			o.OneFilesystem = *req.OneFilesystem
+		}
+		optsOverride = &o
 	}
 
-	go func(targetPath string, scanOpts models.ScanOptions, retDays, maxSnaps int) {
-		_, _ = s.scanner.ScanPathWithHook(targetPath, scanOpts, func(snapshot *models.ScanSnapshot) {
-			if snapshot == nil {
-				return
-			}
-			volInfo := dsm.GetVolumeCapacity(targetPath)
-			snapshot.VolumeInfo = &volInfo
-			if s.db != nil {
-				if snapshotID, saveErr := s.db.SaveSnapshot(snapshot); saveErr == nil {
-					snapshot.ID = snapshotID
-				}
-				if retDays > 0 || maxSnaps > 0 {
-					_, _ = s.db.PruneRetention(retDays, maxSnaps)
-				}
-			}
-		})
-	}(cleanPath, opts, settings.RetentionDays, settings.MaxSnapshots)
+	go func(targetPath string, o *models.ScanOptions) {
+		_ = s.ExecuteScan(targetPath, o)
+	}(cleanPath, optsOverride)
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"success": true,
@@ -436,6 +478,104 @@ func (s *Server) handleHistoryPrune(w http.ResponseWriter, r *http.Request) {
 		"success": true,
 		"deleted": deleted,
 	})
+}
+
+func (s *Server) handleSchedules(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		list, err := s.db.ListSchedules()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success":   true,
+			"schedules": list,
+		})
+	case http.MethodPost:
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		var sched models.ScanSchedule
+		if err := json.NewDecoder(r.Body).Decode(&sched); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid schedule payload")
+			return
+		}
+		sched.Path = filepath.Clean(strings.TrimSpace(sched.Path))
+		if !filepath.IsAbs(sched.Path) {
+			writeError(w, http.StatusBadRequest, "Schedule path must be absolute")
+			return
+		}
+		if fi, err := os.Stat(sched.Path); err != nil || !fi.IsDir() {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("Directory does not exist: %s", sched.Path))
+			return
+		}
+		if sched.Frequency != "hourly" && sched.Frequency != "daily" && sched.Frequency != "weekly" {
+			sched.Frequency = "daily"
+		}
+		if sched.Hour < 0 || sched.Hour > 23 {
+			sched.Hour = 3
+		}
+		if sched.Minute < 0 || sched.Minute > 59 {
+			sched.Minute = 0
+		}
+		if sched.Weekday < 0 || sched.Weekday > 6 {
+			sched.Weekday = 0
+		}
+		if sched.Enabled {
+			next := scheduler.ComputeNextRun(sched, time.Now())
+			sched.NextRunAt = &next
+		} else {
+			sched.NextRunAt = nil
+		}
+		if err := s.db.SaveSchedule(&sched); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success":  true,
+			"schedule": sched,
+		})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+	}
+}
+
+func (s *Server) handleScheduleItem(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/schedules/")
+	if rest == "" {
+		writeError(w, http.StatusBadRequest, "Invalid schedule ID")
+		return
+	}
+
+	if strings.HasSuffix(rest, "/run") && r.Method == http.MethodPost {
+		id := strings.TrimSuffix(rest, "/run")
+		if s.scanner.IsActive() {
+			writeError(w, http.StatusConflict, "A scan is already in progress")
+			return
+		}
+		if err := s.scheduler.TriggerNow(id); err != nil {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"message": "Scheduled scan triggered",
+		})
+		return
+	}
+
+	if r.Method == http.MethodDelete {
+		if err := s.db.DeleteSchedule(rest); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"message": "Schedule deleted",
+		})
+		return
+	}
+
+	writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {

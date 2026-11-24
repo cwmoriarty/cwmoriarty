@@ -70,6 +70,10 @@ func main() {
 	apiServer := api.NewServer(fsScanner, database, webFS)
 	apiServer.SetVersion(AppVersion)
 
+	schedCtx, schedCancel := context.WithCancel(context.Background())
+	defer schedCancel()
+	apiServer.StartScheduler(schedCtx)
+
 	serverAddr := fmt.Sprintf("%s:%d", *host, *port)
 	httpServer := &http.Server{
 		Addr:              serverAddr,

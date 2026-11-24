@@ -259,6 +259,7 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 
 	var seenMu sync.Mutex
 	seenInodes := make(map[inodeKey]struct{})
+	var hardlinkSavedBytes int64
 
 	var wg sync.WaitGroup
 	var cancelled atomic.Bool
@@ -345,7 +346,9 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 
 			logicalSize := info.Size()
 			allocatedSize, isDuplicateHardlink := getPhysicalAllocation(info, &seenMu, seenInodes)
-			if !isDuplicateHardlink && allocatedSize == 0 && logicalSize > 0 {
+			if isDuplicateHardlink {
+				atomic.AddInt64(&hardlinkSavedBytes, logicalSize)
+			} else if allocatedSize == 0 && logicalSize > 0 {
 				allocatedSize = logicalSize
 			}
 
@@ -397,9 +400,12 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 		return nil, ErrScanCancelled
 	}
 
+	s.currentPath.Store("Aggregating & saving snapshot...")
+
 	// Single sequential bottom-up aggregation & sorting pass (zero lock contention)
 	extStats := make(map[string]*models.ExtensionStat)
-	aggregateAndSort(rootNode, extStats)
+	agg := &aggSummary{accessErrors: []models.AccessError{}}
+	aggregateAndSort(rootNode, extStats, agg, false, false)
 
 	sortedExts := make([]models.ExtensionStat, 0, len(extStats))
 	for _, st := range extStats {
@@ -415,16 +421,21 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 	duration := time.Since(s.startTime).Seconds()
 
 	snapshot := &models.ScanSnapshot{
-		CreatedAt:      time.Now(),
-		VolumePath:     extractVolumeRoot(absPath),
-		RootPath:       absPath,
-		TotalBytes:     rootNode.Size,
-		TotalAllocated: rootNode.Allocated,
-		TotalFiles:     rootNode.Files,
-		TotalDirs:      rootNode.Dirs,
-		DurationSecs:   duration,
-		Root:           rootNode,
-		Extensions:     sortedExts,
+		CreatedAt:          time.Now(),
+		VolumePath:         extractVolumeRoot(absPath),
+		RootPath:           absPath,
+		TotalBytes:         rootNode.Size,
+		TotalAllocated:     rootNode.Allocated,
+		TotalFiles:         rootNode.Files,
+		TotalDirs:          rootNode.Dirs,
+		DurationSecs:       duration,
+		RecycleBytes:       agg.recycleBytes,
+		SynoMetaBytes:      agg.synoMetaBytes,
+		HardlinkSavedBytes: atomic.LoadInt64(&hardlinkSavedBytes),
+		InaccessibleDirs:   agg.inaccessibleDirs,
+		AccessErrors:       agg.accessErrors,
+		Root:               rootNode,
+		Extensions:         sortedExts,
 	}
 
 	if onComplete != nil {
@@ -439,12 +450,40 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 	return snapshot, nil
 }
 
+type aggSummary struct {
+	recycleBytes     int64
+	synoMetaBytes    int64
+	inaccessibleDirs int64
+	accessErrors     []models.AccessError
+}
+
+const maxAccessErrors = 100
+
 // aggregateAndSort computes bottom-up directory totals, sorts children descending by size,
-// and populates extStats without locks.
-func aggregateAndSort(node *models.FileNode, extStats map[string]*models.ExtensionStat) {
+// tracks Synology #recycle/@eaDir/access errors, and populates extStats without locks.
+func aggregateAndSort(
+	node *models.FileNode,
+	extStats map[string]*models.ExtensionStat,
+	agg *aggSummary,
+	inRecycle bool,
+	inSynoMeta bool,
+) {
 	if !node.IsDir {
 		return
 	}
+
+	if node.Error != "" {
+		agg.inaccessibleDirs++
+		if len(agg.accessErrors) < maxAccessErrors {
+			agg.accessErrors = append(agg.accessErrors, models.AccessError{
+				Path:  node.Path,
+				Error: node.Error,
+			})
+		}
+	}
+
+	thisRecycle := inRecycle || node.IsRecycle || node.Name == "#recycle"
+	thisSynoMeta := inSynoMeta || node.IsSynoMeta || node.Name == "@eaDir" || node.Name == "@syno_ea"
 
 	var dirLogical int64
 	var dirAllocated int64
@@ -453,7 +492,7 @@ func aggregateAndSort(node *models.FileNode, extStats map[string]*models.Extensi
 
 	for _, child := range node.Children {
 		if child.IsDir {
-			aggregateAndSort(child, extStats)
+			aggregateAndSort(child, extStats, agg, thisRecycle, thisSynoMeta)
 			dirLogical += child.Size
 			dirAllocated += child.Allocated
 			dirFiles += child.Files
@@ -462,6 +501,13 @@ func aggregateAndSort(node *models.FileNode, extStats map[string]*models.Extensi
 			dirLogical += child.Size
 			dirAllocated += child.Allocated
 			dirFiles++
+
+			if thisRecycle {
+				agg.recycleBytes += child.Size
+			}
+			if thisSynoMeta {
+				agg.synoMetaBytes += child.Size
+			}
 
 			stat, exists := extStats[child.Ext]
 			if !exists {

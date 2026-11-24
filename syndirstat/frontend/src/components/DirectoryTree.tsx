@@ -8,6 +8,8 @@ import {
   Folder,
   FolderOpen,
   FolderTree,
+  Grid2x2,
+  Lock,
   Trash2,
 } from 'lucide-react';
 import { FileNode } from '../types';
@@ -15,6 +17,8 @@ import { formatBytes } from '../api/client';
 
 interface DirectoryTreeProps {
   rootNode: FileNode | null;
+  initialFilter?: string;
+  onOpenInTreemap?: (path: string) => void;
 }
 
 type SortKey = 'name' | 'size' | 'allocated' | 'files' | 'dirs' | 'mtime';
@@ -31,12 +35,22 @@ interface FlatRow {
 const DEFAULT_CHILD_LIMIT = 200;
 const FILTER_ROW_CAP = 500;
 
-export const DirectoryTree: React.FC<DirectoryTreeProps> = ({ rootNode }) => {
+export const DirectoryTree: React.FC<DirectoryTreeProps> = ({
+  rootNode,
+  initialFilter,
+  onOpenInTreemap,
+}) => {
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
   const [childLimits, setChildLimits] = useState<Record<string, number>>({});
   const [sortBy, setSortBy] = useState<SortKey>('size');
   const [sortAsc, setSortAsc] = useState(false);
-  const [filterText, setFilterText] = useState('');
+  const [filterText, setFilterText] = useState(initialFilter || '');
+
+  useEffect(() => {
+    if (initialFilter !== undefined) {
+      setFilterText(initialFilter);
+    }
+  }, [initialFilter]);
 
   // Auto-expand the root node whenever a new scan finishes or loads
   useEffect(() => {
@@ -281,7 +295,9 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({ rootNode }) => {
                       </button>
                       <span className="row-icon" aria-hidden="true">
                         {node.is_dir ? (
-                          node.is_recycle || node.name === '#recycle' ? (
+                          node.error ? (
+                            <Lock size={15} strokeWidth={1.5} className="text-warn" />
+                          ) : node.is_recycle || node.name === '#recycle' ? (
                             <Trash2 size={16} strokeWidth={1.5} />
                           ) : isExpanded ? (
                             <FolderOpen size={16} strokeWidth={1.5} />
@@ -292,7 +308,23 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({ rootNode }) => {
                           <File size={16} strokeWidth={1.5} />
                         )}
                       </span>
-                      <span title={node.path}>{node.name}</span>
+                      <span title={node.error ? `${node.path} — ${node.error}` : node.path}>
+                        {node.name}
+                      </span>
+                      {node.is_dir && !node.error && onOpenInTreemap && (
+                        <button
+                          type="button"
+                          className="row-action-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenInTreemap(node.path);
+                          }}
+                          title="Zoom to folder in Treemap"
+                        >
+                          <Grid2x2 size={12} strokeWidth={1.5} />
+                          <span>Treemap</span>
+                        </button>
+                      )}
                     </div>
                   </td>
                   <td>

@@ -156,4 +156,40 @@ func TestScanAndSettingsLifecycle(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "alpha.mkv") {
 		t.Errorf("CSV export failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
+
+	// Schedules CRUD
+	schedBody, _ := json.Marshal(map[string]interface{}{
+		"path":      scanDir,
+		"frequency": "daily",
+		"hour":      2,
+		"minute":    30,
+		"enabled":   true,
+	})
+	req = httptest.NewRequest(http.MethodPost, "/api/schedules", bytes.NewReader(schedBody))
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/schedules failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var schedResp struct {
+		Schedule models.ScanSchedule `json:"schedule"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &schedResp)
+	if schedResp.Schedule.ID == "" || schedResp.Schedule.NextRunAt == nil {
+		t.Fatalf("expected created schedule with ID and NextRunAt, got %+v", schedResp.Schedule)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/schedules", nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), schedResp.Schedule.ID) {
+		t.Errorf("GET /api/schedules failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodDelete, "/api/schedules/"+schedResp.Schedule.ID, nil)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("DELETE /api/schedules failed: %d", rec.Code)
+	}
 }

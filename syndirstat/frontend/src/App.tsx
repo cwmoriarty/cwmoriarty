@@ -31,12 +31,28 @@ const DEFAULT_SETTINGS: AppSettings = {
   one_filesystem: true,
 };
 
+const TAB_ORDER: ViewTab[] = [
+  'overview',
+  'treemap',
+  'directories',
+  'files',
+  'filetypes',
+  'history',
+  'settings',
+];
+
 export const App: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<ViewTab>('overview');
   const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
   const [selectedPath, setSelectedPath] = useState<string>('');
   const [snapshot, setSnapshot] = useState<ScanSnapshot | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Cross-tab navigation handoffs
+  const [treemapFocusPath, setTreemapFocusPath] = useState<string | null>(null);
+  const [dirFilter, setDirFilter] = useState<string | undefined>(undefined);
+  const [fileExtFilter, setFileExtFilter] = useState<string | undefined>(undefined);
+
   const [settings, setSettings] = useState<AppSettings>(() => {
     const cachedTheme = localStorage.getItem('syndirstat_theme');
     return {
@@ -63,6 +79,21 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('data-theme', settings.theme);
     localStorage.setItem('syndirstat_theme', settings.theme);
   }, [settings.theme]);
+
+  // Global keyboard shortcuts (1-7 switch tabs when not typing in a field)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= TAB_ORDER.length) {
+        setCurrentTab(TAB_ORDER[num - 1]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -114,6 +145,7 @@ export const App: React.FC = () => {
           fetchLatestSnapshot()
             .then((snap) => {
               loadedSnapshotIdRef.current = snap.id;
+              setTreemapFocusPath(null);
               setSnapshot(snap);
             })
             .catch((err: unknown) => {
@@ -155,6 +187,7 @@ export const App: React.FC = () => {
     try {
       const snap = await fetchSnapshotById(id);
       loadedSnapshotIdRef.current = snap.id;
+      setTreemapFocusPath(null);
       setSnapshot(snap);
       setCurrentTab('treemap');
     } catch (err: unknown) {
@@ -168,6 +201,21 @@ export const App: React.FC = () => {
       saveSettings(next).catch((err) => console.error('Failed persisting settings:', err));
       return next;
     });
+  }, []);
+
+  const handleInspectExtension = useCallback((ext: string) => {
+    setFileExtFilter(ext);
+    setCurrentTab('files');
+  }, []);
+
+  const handleInspectDirectoriesFilter = useCallback((filter: string) => {
+    setDirFilter(filter);
+    setCurrentTab('directories');
+  }, []);
+
+  const handleOpenInTreemap = useCallback((path: string) => {
+    setTreemapFocusPath(path);
+    setCurrentTab('treemap');
   }, []);
 
   return (
@@ -208,34 +256,50 @@ export const App: React.FC = () => {
             volumes={volumes}
             selectedPath={selectedPath}
             onNavigateTab={setCurrentTab}
+            onInspectExtension={handleInspectExtension}
+            onInspectDirectoriesFilter={handleInspectDirectoriesFilter}
           />
         )}
 
         {currentTab === 'treemap' && (
           <TreemapView
             rootNode={snapshot?.root || null}
+            focusPath={treemapFocusPath}
             shadingMode={settings.treemap_shading}
             colorBy={settings.treemap_color_by}
             minRectSize={settings.min_rect_size}
+            onShadingChange={(mode) => handleUpdateSettings({ treemap_shading: mode })}
+            onColorByChange={(mode) => handleUpdateSettings({ treemap_color_by: mode })}
           />
         )}
 
         {currentTab === 'directories' && (
-          <DirectoryTree rootNode={snapshot?.root || null} />
+          <DirectoryTree
+            rootNode={snapshot?.root || null}
+            initialFilter={dirFilter}
+            onOpenInTreemap={handleOpenInTreemap}
+          />
         )}
 
         {currentTab === 'files' && (
-          <FileList rootNode={snapshot?.root || null} />
+          <FileList
+            rootNode={snapshot?.root || null}
+            initialExt={fileExtFilter}
+          />
         )}
 
         {currentTab === 'filetypes' && (
-          <FileTypes extensions={snapshot?.extensions || []} />
+          <FileTypes
+            extensions={snapshot?.extensions || []}
+            onSelectExtension={handleInspectExtension}
+          />
         )}
 
         {currentTab === 'history' && (
           <HistoryView
             onLoadSnapshot={handleLoadSnapshot}
             latestSnapshotId={snapshot?.id}
+            defaultPath={selectedPath}
           />
         )}
 

@@ -2,6 +2,7 @@ import {
   AppSettings,
   ComparisonResult,
   ScanProgress,
+  ScanSchedule,
   ScanSnapshot,
   SnapshotSummary,
   VolumeInfo,
@@ -104,6 +105,41 @@ export async function saveSettings(settings: AppSettings): Promise<AppSettings> 
   return data.settings || settings;
 }
 
+export async function fetchSchedules(): Promise<ScanSchedule[]> {
+  const res = await fetch('/api/schedules');
+  if (!res.ok) throw new Error('Failed to load schedules');
+  const data = await res.json();
+  return data.schedules || [];
+}
+
+export async function saveSchedule(
+  sched: Omit<ScanSchedule, 'id' | 'created_at'> & { id?: string },
+): Promise<ScanSchedule> {
+  const res = await fetch('/api/schedules', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(sched),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to save schedule');
+  }
+  return data.schedule;
+}
+
+export async function deleteSchedule(id: string): Promise<void> {
+  const res = await fetch(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Failed to delete schedule');
+}
+
+export async function runScheduleNow(id: string): Promise<void> {
+  const res = await fetch(`/api/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) {
+    throw new Error(data.error || 'Failed to run schedule');
+  }
+}
+
 export function getExportUrl(format: 'csv' | 'json', snapshotId?: string): string {
   const params = new URLSearchParams({ format });
   if (snapshotId) params.set('id', snapshotId);
@@ -166,8 +202,8 @@ export function getExtensionColor(ext?: string): string {
     '.vmdk': '#d46b48', '.qcow2': '#c45143', '.img': '#de7959', '.dmg': '#c45143',
     '.jpg': '#2b9eb3', '.jpeg': '#2b9eb3', '.png': '#4eb5c9', '.webp': '#38a7bd', '.heic': '#2b9eb3',
     '.pdf': '#d9a441', '.docx': '#dfb058', '.xlsx': '#cca138', '.txt': '#d4ae50', '.md': '#c9a653',
-    '.go': '#2589ff', '.js': '#2b7de0', '.ts': '#2589ff', '.tsx': '#3d95ff', '.py': '#5a9ee8',
-    '.html': '#2b7de0', '.json': '#468ce0', '.css': '#3d95ff',
+    '.go': '#2589ff', '.js': '#d9a441', '.ts': '#2b9eb3', '.tsx': '#2589ff', '.py': '#3cb896',
+    '.html': '#d46b48', '.json': '#cca138', '.css': '#8f7ae6',
     '.db': '#6b7280', '.sqlite': '#8e96a3', '.log': '#767f8c',
     '[folder]': '#3c424d', '[no extension]': '#737882',
   };

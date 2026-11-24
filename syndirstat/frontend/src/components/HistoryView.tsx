@@ -1,17 +1,34 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { ArrowRight, History, Trash2 } from 'lucide-react';
-import { SnapshotSummary, ComparisonResult } from '../types';
-import { fetchHistory, compareSnapshots, deleteSnapshot, formatBytes } from '../api/client';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { ArrowRight, CalendarClock, History, Play, Plus, Trash2 } from 'lucide-react';
+import { SnapshotSummary, ComparisonResult, ScanSchedule } from '../types';
+import {
+  fetchHistory,
+  compareSnapshots,
+  deleteSnapshot,
+  fetchSchedules,
+  saveSchedule,
+  deleteSchedule,
+  runScheduleNow,
+  formatBytes,
+} from '../api/client';
 
 interface HistoryViewProps {
   onLoadSnapshot: (id: string) => void;
   latestSnapshotId?: string;
+  defaultPath?: string;
 }
 
 type DiffSection = 'growing' | 'shrinking' | 'created' | 'deleted' | 'modified';
 
-export const HistoryView: React.FC<HistoryViewProps> = ({ onLoadSnapshot, latestSnapshotId }) => {
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export const HistoryView: React.FC<HistoryViewProps> = ({
+  onLoadSnapshot,
+  latestSnapshotId,
+  defaultPath,
+}) => {
   const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
+  const [schedules, setSchedules] = useState<ScanSchedule[]>([]);
   const [baseId, setBaseId] = useState<string>('');
   const [targetId, setTargetId] = useState<string>('');
   const [comparison, setComparison] = useState<ComparisonResult | null>(null);
@@ -19,11 +36,29 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onLoadSnapshot, latest
   const [loading, setLoading] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  const loadList = useCallback(async () => {
+  // New schedule form state
+  const [schedPath, setSchedPath] = useState(defaultPath || '');
+  const [schedFreq, setSchedFreq] = useState<'hourly' | 'daily' | 'weekly'>('daily');
+  const [schedTime, setSchedTime] = useState('03:00');
+  const [schedWeekday, setSchedWeekday] = useState(0);
+  const [schedBusy, setSchedBusy] = useState(false);
+
+  useEffect(() => {
+    if (!schedPath && defaultPath) {
+      setSchedPath(defaultPath);
+    }
+  }, [defaultPath, schedPath]);
+
+  const loadData = useCallback(async () => {
     try {
-      const list = await fetchHistory(100);
+      const [list, scheds] = await Promise.all([
+        fetchHistory(100),
+        fetchSchedules().catch(() => [] as ScanSchedule[]),
+      ]);
       setSnapshots(list);
+      setSchedules(scheds);
       if (list.length >= 2) {
         setBaseId((prev) => (prev && list.some((s) => s.id === prev) ? prev : list[1].id));
         setTargetId((prev) => (prev && list.some((s) => s.id === prev) ? prev : list[0].id));
@@ -34,8 +69,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onLoadSnapshot, latest
   }, []);
 
   useEffect(() => {
-    loadList();
-  }, [loadList, latestSnapshotId]);
+    loadData();
+  }, [loadData, latestSnapshotId]);
 
   const handleCompare = async () => {
     if (!baseId || !targetId) return;
@@ -60,11 +95,75 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onLoadSnapshot, latest
       if (comparison?.base_snapshot_id === id || comparison?.target_snapshot_id === id) {
         setComparison(null);
       }
-      await loadList();
+      await loadData();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Delete failed');
     }
   };
+
+  const handleAddSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!schedPath.trim()) return;
+    setSchedBusy(true);
+    setError(null);
+    try {
+      const [hh, mm] = schedTime.split(':').map((n) => parseInt(n, 10) || 0);
+      await saveSchedule({
+        path: schedPath.trim(),
+        frequency: schedFreq,
+        hour: hh,
+        minute: mm,
+        weekday: schedWeekday,
+        enabled: true,
+      });
+      await loadData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to save schedule');
+    } finally {
+      setSchedBusy(false);
+    }
+  };
+
+  const handleToggleSchedule = async (s: ScanSchedule) => {
+    setError(null);
+    try {
+      await saveSchedule({ ...s, enabled: !s.enabled });
+      await loadData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to update schedule');
+    }
+  };
+
+  const handleRunSchedule = async (id: string) => {
+    setError(null);
+    try {
+      await runScheduleNow(id);
+      await loadData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to trigger schedule');
+    }
+  };
+
+  const handleDeleteSchedule = async (id: string) => {
+    setError(null);
+    try {
+      await deleteSchedule(id);
+      await loadData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to delete schedule');
+    }
+  };
+
+  // Build chronological trend series for the most recently scanned root path
+  const trendData = useMemo(() => {
+    if (snapshots.length < 2) return { rootPath: '', points: [] as SnapshotSummary[] };
+    const focusRoot = snapshots[0].root_path;
+    const pts = snapshots
+      .filter((s) => s.root_path === focusRoot)
+      .slice(0, 30)
+      .reverse();
+    return { rootPath: focusRoot, points: pts };
+  }, [snapshots]);
 
   const baseSnap = snapshots.find((s) => s.id === baseId);
   const targetSnap = snapshots.find((s) => s.id === targetId);
@@ -76,8 +175,261 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onLoadSnapshot, latest
   const deletedFiles = comparison?.deleted_files || [];
   const modifiedFiles = comparison?.modified_files || [];
 
+  // SVG Trend Chart Geometry
+  const renderTrendChart = () => {
+    const pts = trendData.points;
+    if (pts.length < 2) return null;
+
+    const W = 800;
+    const H = 200;
+    const padL = 72;
+    const padR = 20;
+    const padT = 16;
+    const padB = 28;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const maxBytes = Math.max(
+      1,
+      ...pts.map((p) => Math.max(p.total_bytes, p.total_allocated)),
+    );
+    const minBytes = Math.min(...pts.map((p) => Math.min(p.total_bytes, p.total_allocated)));
+    const span = Math.max(maxBytes - minBytes, maxBytes * 0.15, 1);
+    const yMin = Math.max(0, minBytes - span * 0.1);
+    const yMax = maxBytes + span * 0.1;
+
+    const xOf = (i: number) => padL + (i / (pts.length - 1)) * plotW;
+    const yOf = (val: number) => padT + plotH - ((val - yMin) / (yMax - yMin)) * plotH;
+
+    const logicalLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(p.total_bytes).toFixed(1)}`).join(' ');
+    const allocLine = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(p.total_allocated).toFixed(1)}`).join(' ');
+    const areaPath = `${logicalLine} L${xOf(pts.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} L${xOf(0).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+    const gridTicks = [0, 0.5, 1].map((t) => ({
+      y: padT + plotH * (1 - t),
+      val: yMin + (yMax - yMin) * t,
+    }));
+
+    const activePt = hoveredIdx !== null ? pts[hoveredIdx] : pts[pts.length - 1];
+    const firstPt = pts[0];
+    const netChange = activePt.total_bytes - firstPt.total_bytes;
+
+    return (
+      <div className="panel-box">
+        <h3>Storage trend · <span className="mono text-secondary" style={{ fontSize: '13px' }}>{trendData.rootPath}</span></h3>
+        <div className="trend-chart-wrap">
+          <svg
+            className="trend-svg"
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            onMouseLeave={() => setHoveredIdx(null)}
+          >
+            {gridTicks.map((gt, idx) => (
+              <g key={idx}>
+                <line
+                  x1={padL}
+                  y1={gt.y}
+                  x2={W - padR}
+                  y2={gt.y}
+                  stroke="var(--border-hairline)"
+                  strokeWidth="1"
+                />
+                <text
+                  x={padL - 8}
+                  y={gt.y + 4}
+                  textAnchor="end"
+                  fill="var(--text-muted)"
+                  fontSize="11"
+                  fontFamily="var(--font-mono)"
+                >
+                  {formatBytes(gt.val)}
+                </text>
+              </g>
+            ))}
+
+            <path d={areaPath} fill="var(--accent)" opacity="0.1" />
+            <path d={allocLine} fill="none" stroke="var(--text-muted)" strokeWidth="1.5" strokeDasharray="4 3" />
+            <path d={logicalLine} fill="none" stroke="var(--accent)" strokeWidth="2" />
+
+            {pts.map((p, i) => (
+              <g key={p.id}>
+                <circle
+                  cx={xOf(i)}
+                  cy={yOf(p.total_bytes)}
+                  r={hoveredIdx === i ? 5 : 3}
+                  fill="var(--accent)"
+                  stroke="var(--bg-surface)"
+                  strokeWidth="1.5"
+                />
+                <rect
+                  x={xOf(i) - plotW / (pts.length * 2)}
+                  y={padT}
+                  width={plotW / pts.length}
+                  height={plotH}
+                  fill="transparent"
+                  onMouseEnter={() => setHoveredIdx(i)}
+                />
+              </g>
+            ))}
+
+            <text x={padL} y={H - 6} fill="var(--text-muted)" fontSize="11" fontFamily="var(--font-mono)">
+              {new Date(pts[0].created_at).toLocaleDateString()}
+            </text>
+            <text x={W - padR} y={H - 6} textAnchor="end" fill="var(--text-muted)" fontSize="11" fontFamily="var(--font-mono)">
+              {new Date(pts[pts.length - 1].created_at).toLocaleDateString()}
+            </text>
+          </svg>
+
+          <div className="trend-legend">
+            <div className="trend-legend-keys">
+              <span className="trend-key">
+                <span className="trend-swatch" /> Logical size
+              </span>
+              <span className="trend-key">
+                <span className="trend-swatch trend-swatch-dashed" /> Physical allocated
+              </span>
+            </div>
+            <div className="tabular mono">
+              {new Date(activePt.created_at).toLocaleString()} · {formatBytes(activePt.total_bytes)}
+              {' '}
+              <span className={netChange > 0 ? 'text-danger' : netChange < 0 ? 'text-positive' : 'text-muted'}>
+                ({netChange >= 0 ? '+' : ''}{formatBytes(netChange)} vs earliest)
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="history-container">
+      {renderTrendChart()}
+
+      <div className="panel-box">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+          <CalendarClock size={16} strokeWidth={1.5} className="text-secondary" />
+          <h3 style={{ margin: 0 }}>Scheduled scans</h3>
+        </div>
+        <p className="text-secondary" style={{ marginBottom: '12px' }}>
+          Automate recurring snapshots to build continuous storage growth history without manual scans.
+        </p>
+
+        <form className="schedule-form" onSubmit={handleAddSchedule}>
+          <input
+            type="text"
+            className="dsm-input mono"
+            style={{ flex: 1, minWidth: '220px' }}
+            placeholder="/volume1"
+            value={schedPath}
+            onChange={(e) => setSchedPath(e.target.value)}
+            aria-label="Schedule target directory"
+          />
+          <select
+            className="dsm-select"
+            value={schedFreq}
+            onChange={(e) => setSchedFreq(e.target.value as 'hourly' | 'daily' | 'weekly')}
+            aria-label="Schedule frequency"
+          >
+            <option value="hourly">Hourly</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+          </select>
+          {schedFreq === 'weekly' && (
+            <select
+              className="dsm-select"
+              value={schedWeekday}
+              onChange={(e) => setSchedWeekday(Number(e.target.value))}
+              aria-label="Day of week"
+            >
+              {WEEKDAYS.map((day, idx) => (
+                <option key={day} value={idx}>{day}</option>
+              ))}
+            </select>
+          )}
+          <input
+            type="time"
+            className="dsm-input tabular"
+            value={schedTime}
+            onChange={(e) => setSchedTime(e.target.value)}
+            aria-label="Run time"
+          />
+          <button type="submit" className="dsm-btn dsm-btn-primary" disabled={schedBusy || !schedPath.trim()}>
+            <Plus size={14} strokeWidth={1.75} />
+            <span>Add schedule</span>
+          </button>
+        </form>
+
+        {schedules.length > 0 && (
+          <div className="table-scroll-wrapper">
+            <table className="dsm-table">
+              <thead>
+                <tr>
+                  <th>Path</th>
+                  <th style={{ width: '160px' }}>Cadence</th>
+                  <th style={{ width: '150px' }}>Next run</th>
+                  <th style={{ width: '130px' }}>Status</th>
+                  <th style={{ width: '190px' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {schedules.map((s) => (
+                  <tr key={s.id}>
+                    <td className="mono">{s.path}</td>
+                    <td className="tabular">
+                      {s.frequency === 'hourly'
+                        ? `Hourly at :${String(s.minute).padStart(2, '0')}`
+                        : s.frequency === 'weekly'
+                          ? `${WEEKDAYS[s.weekday]?.slice(0, 3)} ${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`
+                          : `Daily ${String(s.hour).padStart(2, '0')}:${String(s.minute).padStart(2, '0')}`}
+                    </td>
+                    <td className="tabular text-muted">
+                      {s.enabled && s.next_run_at ? new Date(s.next_run_at).toLocaleString() : 'Paused'}
+                    </td>
+                    <td>
+                      <span className="status-badge" title={s.last_error || ''}>
+                        <span className={`status-dot ${s.last_status || ''}`} />
+                        {s.last_status || 'Pending'}
+                      </span>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={s.enabled}
+                          aria-label={`Toggle schedule for ${s.path}`}
+                          className="toggle-switch"
+                          onClick={() => handleToggleSchedule(s)}
+                        >
+                          <span className="toggle-thumb" />
+                        </button>
+                        <button
+                          type="button"
+                          className="dsm-btn dsm-btn-sm"
+                          onClick={() => handleRunSchedule(s.id)}
+                          title="Run schedule now"
+                        >
+                          <Play size={12} strokeWidth={1.75} />
+                        </button>
+                        <button
+                          type="button"
+                          className="dsm-btn dsm-btn-sm"
+                          onClick={() => handleDeleteSchedule(s.id)}
+                          title="Delete schedule"
+                        >
+                          <Trash2 size={12} strokeWidth={1.5} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       <div className="panel-box">
         <h3>Compare snapshots</h3>
         <p className="text-secondary" style={{ marginBottom: '12px' }}>
@@ -171,39 +523,19 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onLoadSnapshot, latest
           </div>
 
           <div className="sub-tabs" role="tablist">
-            <button
-              type="button"
-              className={`tab-btn ${diffTab === 'growing' ? 'active' : ''}`}
-              onClick={() => setDiffTab('growing')}
-            >
+            <button type="button" className={`tab-btn ${diffTab === 'growing' ? 'active' : ''}`} onClick={() => setDiffTab('growing')}>
               Growing dirs ({growingDirs.length})
             </button>
-            <button
-              type="button"
-              className={`tab-btn ${diffTab === 'shrinking' ? 'active' : ''}`}
-              onClick={() => setDiffTab('shrinking')}
-            >
+            <button type="button" className={`tab-btn ${diffTab === 'shrinking' ? 'active' : ''}`} onClick={() => setDiffTab('shrinking')}>
               Shrinking dirs ({shrinkingDirs.length})
             </button>
-            <button
-              type="button"
-              className={`tab-btn ${diffTab === 'created' ? 'active' : ''}`}
-              onClick={() => setDiffTab('created')}
-            >
+            <button type="button" className={`tab-btn ${diffTab === 'created' ? 'active' : ''}`} onClick={() => setDiffTab('created')}>
               Created files ({createdFiles.length})
             </button>
-            <button
-              type="button"
-              className={`tab-btn ${diffTab === 'deleted' ? 'active' : ''}`}
-              onClick={() => setDiffTab('deleted')}
-            >
+            <button type="button" className={`tab-btn ${diffTab === 'deleted' ? 'active' : ''}`} onClick={() => setDiffTab('deleted')}>
               Deleted files ({deletedFiles.length})
             </button>
-            <button
-              type="button"
-              className={`tab-btn ${diffTab === 'modified' ? 'active' : ''}`}
-              onClick={() => setDiffTab('modified')}
-            >
+            <button type="button" className={`tab-btn ${diffTab === 'modified' ? 'active' : ''}`} onClick={() => setDiffTab('modified')}>
               Modified files ({modifiedFiles.length})
             </button>
           </div>

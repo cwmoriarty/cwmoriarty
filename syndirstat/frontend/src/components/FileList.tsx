@@ -1,21 +1,37 @@
-import React, { useState, useMemo } from 'react';
-import { ArrowDown, ArrowUp, FileText } from 'lucide-react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { ArrowDown, ArrowUp, Check, Copy, FileText } from 'lucide-react';
 import { FileNode } from '../types';
 import { formatBytes, getExtensionColor } from '../api/client';
 
 interface FileListProps {
   rootNode: FileNode | null;
+  initialExt?: string;
 }
 
 type SortKey = 'name' | 'ext' | 'size' | 'allocated' | 'mtime';
 
-export const FileList: React.FC<FileListProps> = ({ rootNode }) => {
+export const FileList: React.FC<FileListProps> = ({ rootNode, initialExt }) => {
   const [filterText, setFilterText] = useState('');
-  const [extFilter, setExtFilter] = useState('');
+  const [extFilter, setExtFilter] = useState(initialExt || '');
   const [minSizeMB, setMinSizeMB] = useState<number>(0);
   const [limit, setLimit] = useState(200);
   const [sortBy, setSortBy] = useState<SortKey>('size');
   const [sortAsc, setSortAsc] = useState(false);
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialExt !== undefined) {
+      setExtFilter(initialExt);
+      setLimit(200);
+    }
+  }, [initialExt]);
+
+  const handleCopyPath = (path: string) => {
+    navigator.clipboard?.writeText(path).then(() => {
+      setCopiedPath(path);
+      setTimeout(() => setCopiedPath((prev) => (prev === path ? null : prev)), 1500);
+    });
+  };
 
   const allFiles = useMemo(() => {
     if (!rootNode) return [];
@@ -172,7 +188,19 @@ export const FileList: React.FC<FileListProps> = ({ rootNode }) => {
             {visibleFiles.map((file) => (
               <tr key={file.path}>
                 <td>{file.name}</td>
-                <td className="mono text-muted" title={file.path}>{file.path}</td>
+                <td className="mono text-muted" title={file.path}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{file.path}</span>
+                    <button
+                      type="button"
+                      className="row-action-btn"
+                      onClick={() => handleCopyPath(file.path)}
+                      title="Copy path"
+                    >
+                      {copiedPath === file.path ? <Check size={12} /> : <Copy size={12} />}
+                    </button>
+                  </div>
+                </td>
                 <td>
                   <span className="tag-ext">
                     <span className="color-dot" style={{ backgroundColor: getExtensionColor(file.ext) }} />

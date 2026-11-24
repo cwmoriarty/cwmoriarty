@@ -41,6 +41,20 @@ export interface ExtensionStat {
   percentage: number;
 }
 
+export interface AccessError {
+  path: string;
+  error: string;
+}
+
+export interface BtrfsInfo {
+  is_btrfs: boolean;
+  mount_point?: string;
+  mount_options?: string;
+  compression?: string;
+  subvolume?: string;
+  unaccounted_gap?: number;
+}
+
 export interface ScanSnapshot {
   id: string;
   created_at: string;
@@ -51,9 +65,30 @@ export interface ScanSnapshot {
   total_files: number;
   total_dirs: number;
   duration_secs: number;
+  recycle_bytes?: number;
+  syno_meta_bytes?: number;
+  hardlink_saved_bytes?: number;
+  inaccessible_dirs?: number;
+  access_errors?: AccessError[];
   root?: FileNode;
   extensions?: ExtensionStat[];
   volume_info?: VolumeInfo;
+  btrfs_info?: BtrfsInfo;
+}
+
+export interface ScanSchedule {
+  id: string;
+  path: string;
+  frequency: 'hourly' | 'daily' | 'weekly';
+  hour: number;
+  minute: number;
+  weekday: number;
+  enabled: boolean;
+  last_run_at?: string;
+  next_run_at?: string;
+  last_status?: string;
+  last_error?: string;
+  created_at: string;
 }
 
 export interface SnapshotSummary {

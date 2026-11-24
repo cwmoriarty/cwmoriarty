@@ -49,20 +49,58 @@ type ExtensionStat struct {
 	Percentage float64 `json:"percentage"`
 }
 
+// AccessError records a directory that could not be scanned due to permissions or I/O errors
+type AccessError struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// BtrfsInfo captures filesystem-level Btrfs mount and accounting details
+type BtrfsInfo struct {
+	IsBtrfs        bool   `json:"is_btrfs"`
+	MountPoint     string `json:"mount_point,omitempty"`
+	MountOptions   string `json:"mount_options,omitempty"`
+	Compression    string `json:"compression,omitempty"` // e.g. zstd, zlib, lzo, none
+	Subvolume      string `json:"subvolume,omitempty"`
+	UnaccountedGap int64  `json:"unaccounted_gap,omitempty"` // Volume used - scanned allocated (when scanning volume root)
+}
+
 // ScanSnapshot is a persisted historical snapshot of a filesystem scan
 type ScanSnapshot struct {
-	ID             string          `json:"id"`
-	CreatedAt      time.Time       `json:"created_at"`
-	VolumePath     string          `json:"volume_path"`
-	RootPath       string          `json:"root_path"`
-	TotalBytes     int64           `json:"total_bytes"`
-	TotalAllocated int64           `json:"total_allocated"`
-	TotalFiles     int64           `json:"total_files"`
-	TotalDirs      int64           `json:"total_dirs"`
-	DurationSecs   float64         `json:"duration_secs"`
-	Root           *FileNode       `json:"root,omitempty"`
-	Extensions     []ExtensionStat `json:"extensions,omitempty"`
-	VolumeInfo     *VolumeInfo     `json:"volume_info,omitempty"`
+	ID                 string          `json:"id"`
+	CreatedAt          time.Time       `json:"created_at"`
+	VolumePath         string          `json:"volume_path"`
+	RootPath           string          `json:"root_path"`
+	TotalBytes         int64           `json:"total_bytes"`
+	TotalAllocated     int64           `json:"total_allocated"`
+	TotalFiles         int64           `json:"total_files"`
+	TotalDirs          int64           `json:"total_dirs"`
+	DurationSecs       float64         `json:"duration_secs"`
+	RecycleBytes       int64           `json:"recycle_bytes"`
+	SynoMetaBytes      int64           `json:"syno_meta_bytes"`
+	HardlinkSavedBytes int64           `json:"hardlink_saved_bytes"`
+	InaccessibleDirs   int64           `json:"inaccessible_dirs"`
+	AccessErrors       []AccessError   `json:"access_errors,omitempty"`
+	Root               *FileNode       `json:"root,omitempty"`
+	Extensions         []ExtensionStat `json:"extensions,omitempty"`
+	VolumeInfo         *VolumeInfo     `json:"volume_info,omitempty"`
+	BtrfsInfo          *BtrfsInfo      `json:"btrfs_info,omitempty"`
+}
+
+// ScanSchedule defines a recurring automated filesystem scan
+type ScanSchedule struct {
+	ID         string     `json:"id"`
+	Path       string     `json:"path"`
+	Frequency  string     `json:"frequency"` // "hourly", "daily", "weekly"
+	Hour       int        `json:"hour"`      // 0-23 (for daily/weekly)
+	Minute     int        `json:"minute"`    // 0-59
+	Weekday    int        `json:"weekday"`   // 0=Sunday .. 6=Saturday (for weekly)
+	Enabled    bool       `json:"enabled"`
+	LastRunAt  *time.Time `json:"last_run_at,omitempty"`
+	NextRunAt  *time.Time `json:"next_run_at,omitempty"`
+	LastStatus string     `json:"last_status,omitempty"` // "ok", "error", "running", ""
+	LastError  string     `json:"last_error,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 }
 
 // SnapshotSummary is a lightweight representation for history listings

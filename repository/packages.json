@@ -8,9 +8,9 @@
       "desc": "Free, open-source native Synology DSM 7 storage analysis application inspired by WinDirStat, WizTree, SequoiaView, and SpaceSniffer. Features high-speed scanning, squarified cushion treemaps, and historical snapshot comparisons.",
       "link": "https://cpan.zip/packages/syndirstat/syn-dirstat-all-1.0.0.spk",
       "fallback_link": "https://github.com/cwmoriarty/cwmoriarty/releases/download/v1.0.0/syn-dirstat-all-1.0.0.spk",
-      "md5": "044453da2ace9fb31331b17bbe9b9edb",
-      "sha256": "5d66366eb8115e36ceb3d80e6d488cc5d414f6a0a9cbc78f27a8adc5393e5c2f",
-      "size": 9226240,
+      "md5": "caadb11edc751d24fe7f4e21f8305427",
+      "sha256": "0d0c12b4a9554bb94a50fd989ba15175b812a7e7b96640a5ba9b011ed642f592",
+      "size": 9277440,
       "icon": "https://cpan.zip/packages/syndirstat/icon_256.png",
       "thumbnail": [
         "https://cpan.zip/packages/syndirstat/icon_72.png",

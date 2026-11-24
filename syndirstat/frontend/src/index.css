@@ -1098,3 +1098,241 @@ html, body, #root {
   font-size: 13px;
   user-select: text;
 }
+
+/* Segmented Distribution Bar (Overview) */
+.dist-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dist-bar-track {
+  display: flex;
+  height: 10px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-raised);
+  gap: 2px;
+}
+
+.dist-bar-seg {
+  height: 100%;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: opacity 140ms var(--ease);
+}
+
+.dist-bar-seg:hover {
+  opacity: 0.82;
+}
+
+.dist-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 12px;
+}
+
+.dist-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.dist-legend-item:hover {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+}
+
+/* Permission / ACL Diagnostic Callout */
+.access-callout {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: rgba(229, 153, 62, 0.1);
+  border: 1px solid rgba(229, 153, 62, 0.25);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.access-callout-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.access-callout-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--semantic-warn);
+}
+
+.access-error-list {
+  margin-top: 10px;
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* Segmented Control (Treemap Inline Toolbar) */
+.seg-control {
+  display: inline-flex;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.seg-btn.active {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+}
+
+.zoom-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Row Inline Actions */
+.row-action-btn {
+  opacity: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  margin-left: auto;
+  transition: opacity 120ms var(--ease), color 120ms var(--ease), background-color 120ms var(--ease);
+}
+
+.dsm-table tbody tr:hover .row-action-btn,
+.row-action-btn:focus-visible {
+  opacity: 1;
+}
+
+.row-action-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.clickable-row {
+  cursor: pointer;
+}
+
+/* Storage Trend Chart */
+.trend-chart-wrap {
+  position: relative;
+  width: 100%;
+  padding-top: 4px;
+}
+
+.trend-svg {
+  width: 100%;
+  height: 220px;
+  display: block;
+}
+
+.trend-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.trend-legend-keys {
+  display: flex;
+  gap: 16px;
+}
+
+.trend-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trend-swatch {
+  width: 12px;
+  height: 2px;
+  background: var(--accent);
+}
+
+.trend-swatch-dashed {
+  background: transparent;
+  border-top: 2px dashed var(--text-muted);
+}
+
+/* Scheduled Scans */
+.schedule-form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-muted);
+}
+
+.status-dot.ok { background: var(--semantic-positive); }
+.status-dot.error { background: var(--semantic-danger); }
+.status-dot.running { background: var(--accent); }

@@ -95,6 +95,33 @@ func TestScannerHardlinkDeduplication(t *testing.T) {
 	if snapshot.TotalAllocated > int64(len(data)+8192) {
 		t.Errorf("expected deduplicated allocated bytes near %d, got %d", len(data), snapshot.TotalAllocated)
 	}
+	if snapshot.HardlinkSavedBytes != int64(len(data)) {
+		t.Errorf("expected HardlinkSavedBytes %d, got %d", len(data), snapshot.HardlinkSavedBytes)
+	}
+}
+
+func TestScannerRecycleAndSynoMetaAccounting(t *testing.T) {
+	tempDir := t.TempDir()
+	recycleDir := filepath.Join(tempDir, "#recycle")
+	eaDir := filepath.Join(tempDir, "@eaDir")
+	_ = os.MkdirAll(recycleDir, 0755)
+	_ = os.MkdirAll(eaDir, 0755)
+
+	_ = os.WriteFile(filepath.Join(recycleDir, "deleted.bin"), make([]byte, 8192), 0644)
+	_ = os.WriteFile(filepath.Join(eaDir, "thumb.jpg"), make([]byte, 2048), 0644)
+	_ = os.WriteFile(filepath.Join(tempDir, "keep.txt"), make([]byte, 1024), 0644)
+
+	s := NewScanner()
+	snap, err := s.ScanPath(tempDir)
+	if err != nil {
+		t.Fatalf("ScanPath failed: %v", err)
+	}
+	if snap.RecycleBytes != 8192 {
+		t.Errorf("expected RecycleBytes 8192, got %d", snap.RecycleBytes)
+	}
+	if snap.SynoMetaBytes != 2048 {
+		t.Errorf("expected SynoMetaBytes 2048, got %d", snap.SynoMetaBytes)
+	}
 }
 
 func TestScannerSkipsSynologySnapshots(t *testing.T) {

@@ -5,11 +5,12 @@ import { formatBytes, getExtensionColor } from '../api/client';
 
 interface FileTypesProps {
   extensions: ExtensionStat[];
+  onSelectExtension?: (ext: string) => void;
 }
 
 type SortKey = 'ext' | 'size' | 'allocated' | 'count';
 
-export const FileTypes: React.FC<FileTypesProps> = ({ extensions }) => {
+export const FileTypes: React.FC<FileTypesProps> = ({ extensions, onSelectExtension }) => {
   const [filterText, setFilterText] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('size');
   const [sortAsc, setSortAsc] = useState(false);
@@ -102,7 +103,12 @@ export const FileTypes: React.FC<FileTypesProps> = ({ extensions }) => {
           </thead>
           <tbody>
             {sortedExtensions.map((ext) => (
-              <tr key={ext.ext}>
+              <tr
+                key={ext.ext}
+                className={onSelectExtension ? 'clickable-row' : undefined}
+                onClick={() => onSelectExtension?.(ext.ext)}
+                title={onSelectExtension ? `View all ${ext.ext} files` : undefined}
+              >
                 <td>
                   <span className="tag-ext">
                     <span className="color-dot" style={{ backgroundColor: getExtensionColor(ext.ext) }} />
