@@ -1,18 +1,33 @@
 package models
 
-import "time"
+import (
+	"strings"
+	"time"
+)
+
+// JoinPath joins a parent directory path and a child name without the cost of filepath.Join.
+// Node paths are not stored in memory; they are rebuilt on demand from the root path.
+func JoinPath(parent, name string) string {
+	if parent == "" {
+		return name
+	}
+	if strings.HasSuffix(parent, "/") {
+		return parent + name
+	}
+	return parent + "/" + name
+}
 
 // VolumeInfo describes a filesystem volume (e.g., /volume1)
 type VolumeInfo struct {
-	ID             string       `json:"id"`
-	Name           string       `json:"name"`
-	MountPath      string       `json:"mount_path"`
-	TotalBytes     uint64       `json:"total_bytes"`
-	UsedBytes      uint64       `json:"used_bytes"`
-	FreeBytes      uint64       `json:"free_bytes"`
-	PercentUsed    float64      `json:"percent_used"`
-	FilesystemType string       `json:"filesystem_type"` // btrfs, ext4, etc.
-	IsSynology     bool         `json:"is_synology"`
+	ID             string         `json:"id"`
+	Name           string         `json:"name"`
+	MountPath      string         `json:"mount_path"`
+	TotalBytes     uint64         `json:"total_bytes"`
+	UsedBytes      uint64         `json:"used_bytes"`
+	FreeBytes      uint64         `json:"free_bytes"`
+	PercentUsed    float64        `json:"percent_used"`
+	FilesystemType string         `json:"filesystem_type"` // btrfs, ext4, etc.
+	IsSynology     bool           `json:"is_synology"`
 	Shares         []SharedFolder `json:"shares"`
 }
 
@@ -23,21 +38,22 @@ type SharedFolder struct {
 	IsRecycle bool   `json:"is_recycle"`
 }
 
-// FileNode represents a single directory or file node in the treemap hierarchy
+// FileNode represents a single directory or file node in the treemap hierarchy.
+// Full paths are intentionally not stored: they are derived from the snapshot root
+// path plus the chain of names, which roughly halves memory on large volumes.
 type FileNode struct {
-	Name         string      `json:"name"`
-	Path         string      `json:"path"`
-	IsDir        bool        `json:"is_dir"`
-	Size         int64       `json:"size"`          // Logical size in bytes
-	Allocated    int64       `json:"allocated"`     // Physical block allocation (blocks * 512)
-	Mtime        int64       `json:"mtime"`         // Unix timestamp seconds
-	Ext          string      `json:"ext,omitempty"` // Extension (.mkv, .zip, etc.)
-	Files        int64       `json:"files,omitempty"`
-	Dirs         int64       `json:"dirs,omitempty"`
-	Children     []*FileNode `json:"children,omitempty"`
-	IsRecycle    bool        `json:"is_recycle,omitempty"`
-	IsSynoMeta   bool        `json:"is_syno_meta,omitempty"`
-	Error        string      `json:"error,omitempty"`
+	Name       string      `json:"name"`
+	IsDir      bool        `json:"is_dir"`
+	Size       int64       `json:"size"`          // Logical size in bytes
+	Allocated  int64       `json:"allocated"`     // Physical block allocation (blocks * 512)
+	Mtime      int64       `json:"mtime"`         // Unix timestamp seconds
+	Ext        string      `json:"ext,omitempty"` // Extension (.mkv, .zip, etc.)
+	Files      int64       `json:"files,omitempty"`
+	Dirs       int64       `json:"dirs,omitempty"`
+	Children   []*FileNode `json:"children,omitempty"`
+	IsRecycle  bool        `json:"is_recycle,omitempty"`
+	IsSynoMeta bool        `json:"is_syno_meta,omitempty"`
+	Error      string      `json:"error,omitempty"`
 }
 
 // ExtensionStat aggregates storage consumed by a file extension
@@ -128,6 +144,7 @@ type ScanProgress struct {
 	Error          string  `json:"error,omitempty"`
 	HasResult      bool    `json:"has_result"`
 	SnapshotID     string  `json:"snapshot_id,omitempty"`
+	EstimatedBytes int64   `json:"estimated_bytes,omitempty"` // expected total, from the previous scan of the same path or volume usage
 }
 
 // ChangedFile tracks additions, deletions, or modifications between scans
@@ -162,6 +179,11 @@ type ComparisonResult struct {
 	Path               string             `json:"path"`
 	NetBytesDiff       int64              `json:"net_bytes_diff"`
 	NetFilesDiff       int64              `json:"net_files_diff"`
+	CreatedCount       int64              `json:"created_count"`
+	DeletedCount       int64              `json:"deleted_count"`
+	ModifiedCount      int64              `json:"modified_count"`
+	GrowingCount       int64              `json:"growing_count"`
+	ShrinkingCount     int64              `json:"shrinking_count"`
 	CreatedFiles       []ChangedFile      `json:"created_files"`
 	DeletedFiles       []ChangedFile      `json:"deleted_files"`
 	ModifiedFiles      []ChangedFile      `json:"modified_files"`
@@ -171,14 +193,14 @@ type ComparisonResult struct {
 
 // AppSettings stores user preferences and retention policy
 type AppSettings struct {
-	RetentionDays   int    `json:"retention_days"`
-	MaxSnapshots    int    `json:"max_snapshots"`
-	Theme           string `json:"theme"`            // "dark" or "light"
-	TreemapShading  string `json:"treemap_shading"`  // "cushion" or "flat"
-	TreemapColorBy  string `json:"treemap_color_by"` // "extension", "folder", "depth"
-	MinRectSize     int    `json:"min_rect_size"`    // minimum pixel area
-	SkipSnapshots   bool   `json:"skip_snapshots"`   // skip Synology Btrfs #snapshot/@sharesnap
-	OneFilesystem   bool   `json:"one_filesystem"`   // do not cross mount boundaries
+	RetentionDays  int    `json:"retention_days"`
+	MaxSnapshots   int    `json:"max_snapshots"`
+	Theme          string `json:"theme"`            // "dark" or "light"
+	TreemapShading string `json:"treemap_shading"`  // "cushion" or "flat"
+	TreemapColorBy string `json:"treemap_color_by"` // "extension", "folder", "depth"
+	MinRectSize    int    `json:"min_rect_size"`    // minimum pixel area
+	SkipSnapshots  bool   `json:"skip_snapshots"`   // skip Synology Btrfs #snapshot/@sharesnap
+	OneFilesystem  bool   `json:"one_filesystem"`   // do not cross mount boundaries
 }
 
 // DefaultSettings returns baseline configuration values
@@ -197,6 +219,7 @@ func DefaultSettings() AppSettings {
 
 // ScanOptions configures filesystem traversal behavior
 type ScanOptions struct {
-	SkipSnapshots bool `json:"skip_snapshots"`
-	OneFilesystem bool `json:"one_filesystem"`
+	SkipSnapshots  bool  `json:"skip_snapshots"`
+	OneFilesystem  bool  `json:"one_filesystem"`
+	EstimatedBytes int64 `json:"-"` // progress hint only; does not affect traversal
 }

@@ -1,14 +1,14 @@
 package api
 
 import (
-	"compress/gzip"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,6 +30,7 @@ type Server struct {
 	scanner    *scanner.Scanner
 	db         *db.Database
 	scheduler  *scheduler.Scheduler
+	auth       *authManager
 	frontendFS fs.FS
 	mux        *http.ServeMux
 	version    string
@@ -42,8 +43,9 @@ func NewServer(sc *scanner.Scanner, database *db.Database, frontendFS fs.FS) *Se
 		db:         database,
 		frontendFS: frontendFS,
 		mux:        http.NewServeMux(),
-		version:    "1.0.0",
+		version:    "1.1.0",
 	}
+	s.auth = newAuthManager(database)
 	s.scheduler = scheduler.New(database, sc.IsActive, func(path string) error {
 		return s.ExecuteScan(path, nil)
 	})
@@ -81,6 +83,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/settings", s.handleSettings)
 	s.mux.HandleFunc("/api/export", s.handleExport)
 	s.mux.HandleFunc("/api/health", s.handleHealth)
+	s.mux.HandleFunc("/api/auth/status", s.handleAuthStatus)
+	s.mux.HandleFunc("/api/auth/login", s.handleAuthLogin)
+	s.mux.HandleFunc("/api/auth/logout", s.handleAuthLogout)
+	s.mux.HandleFunc("/api/auth/password", s.handleAuthPassword)
 
 	// Return JSON 404 for unknown API paths
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -119,39 +125,87 @@ func (s *Server) registerRoutes() {
 	}
 }
 
-type gzipResponseWriter struct {
-	io.Writer
-	http.ResponseWriter
+// sameOrigin rejects cross-site state changes. Hostnames are compared without ports so
+// the Vite dev proxy and DSM (same host, other port) keep working.
+func sameOrigin(r *http.Request) bool {
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil {
+			return false
+		}
+		return hostOnly(u.Host) == hostOnly(r.Host)
+	}
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "same-site", "none":
+		return true
+	}
+	return false
 }
 
-func (g *gzipResponseWriter) Write(b []byte) (int, error) {
-	return g.Writer.Write(b)
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return strings.ToLower(h)
+	}
+	return strings.ToLower(strings.Trim(hostport, "[]"))
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Referrer-Policy", "same-origin")
 
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
+	// No CORS headers: the UI is served from this origin. The previous wildcard
+	// Access-Control-Allow-Origin let any web page a LAN user visited read the NAS file
+	// listing and delete history.
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "Cross-origin request rejected")
 		return
 	}
 
-	// Skip gzip for SSE stream (needs immediate flush) and already-compressed binaries
+	if !s.auth.allow(r) {
+		writeError(w, http.StatusUnauthorized, "auth_required")
+		return
+	}
+
 	if r.URL.Path != "/api/scan/events" && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-		w.Header().Add("Vary", "Accept-Encoding")
-		w.Header().Set("Content-Encoding", "gzip")
-		gz := gzip.NewWriter(w)
-		defer gz.Close()
-		s.mux.ServeHTTP(&gzipResponseWriter{Writer: gz, ResponseWriter: w}, r)
+		gw := &gzipResponseWriter{ResponseWriter: w}
+		defer gw.close()
+		s.mux.ServeHTTP(gw, r)
 		return
 	}
 
 	s.mux.ServeHTTP(w, r)
+}
+
+// writeSnapshot streams a snapshot with a version-scoped ETag. Snapshots are immutable,
+// so repeat loads of the same scan cost a 304 instead of re-sending the tree.
+func (s *Server) writeSnapshot(w http.ResponseWriter, r *http.Request, snap *models.ScanSnapshot) {
+	if snap.ID != "" {
+		w.Header().Set("ETag", s.snapshotETag(snap.ID))
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_ = writeSnapshotJSON(w, snap, treeWriteOptions{MaxChildren: MaxChildrenPerDir})
+}
+
+func (s *Server) snapshotETag(id string) string {
+	return `W/"` + s.version + "-" + id + `"`
+}
+
+func (s *Server) notModified(w http.ResponseWriter, r *http.Request, id string) bool {
+	if id == "" {
+		return false
+	}
+	match := r.Header.Get("If-None-Match")
+	if match == "" || !strings.Contains(match, `"`+s.version+"-"+id+`"`) {
+		return false
+	}
+	w.Header().Set("ETag", s.snapshotETag(id))
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusNotModified)
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
@@ -194,6 +248,16 @@ func (s *Server) ExecuteScan(targetPath string, optsOverride *models.ScanOptions
 	}
 	if optsOverride != nil {
 		opts = *optsOverride
+	}
+
+	// Progress hint: last scan of this exact path, else volume usage for a mount root.
+	if s.db != nil {
+		if prev, err := s.db.LatestSnapshotForRoot(filepath.Clean(targetPath)); err == nil && prev != nil {
+			opts.EstimatedBytes = prev.TotalBytes
+		}
+	}
+	if opts.EstimatedBytes == 0 && dsm.IsMountRoot(targetPath) {
+		opts.EstimatedBytes = int64(dsm.GetVolumeCapacity(targetPath).UsedBytes)
 	}
 
 	_, err := s.scanner.ScanPathWithHook(targetPath, opts, func(snapshot *models.ScanSnapshot) {
@@ -356,16 +420,24 @@ func (s *Server) handleScanLatest(w http.ResponseWriter, r *http.Request) {
 	}
 	res := s.scanner.GetLatestResult()
 	if res == nil && s.db != nil {
-		summaries, err := s.db.ListSnapshots(1)
-		if err == nil && len(summaries) > 0 {
-			res, _ = s.db.GetSnapshot(summaries[0].ID)
+		if summaries, err := s.db.ListSnapshots(1); err == nil && len(summaries) > 0 {
+			if s.notModified(w, r, summaries[0].ID) {
+				return
+			}
+			if loaded, err := s.db.GetSnapshot(summaries[0].ID); err == nil {
+				s.scanner.CacheLatestResult(loaded)
+				res = s.scanner.GetLatestResult()
+			}
 		}
 	}
 	if res == nil {
 		writeError(w, http.StatusNotFound, "No scan result available yet")
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	if s.notModified(w, r, res.ID) {
+		return
+	}
+	s.writeSnapshot(w, r, res)
 }
 
 func (s *Server) handleHistoryList(w http.ResponseWriter, r *http.Request) {
@@ -399,17 +471,21 @@ func (s *Server) handleHistoryItem(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		if s.notModified(w, r, id) {
+			return
+		}
 		snapshot, err := s.db.GetSnapshot(id)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, snapshot)
+		s.writeSnapshot(w, r, snapshot)
 	case http.MethodDelete:
 		if err := s.db.DeleteSnapshot(id); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.scanner.ForgetLatestIfID(id)
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"success": true,
 			"message": "Snapshot deleted",
@@ -659,14 +735,14 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		_ = writer.Write([]string{"Path", "Name", "Type", "Size_Bytes", "Allocated_Bytes", "Files", "Folders", "Modified"})
 
 		if snapshot.Root != nil {
-			var dumpNode func(n *models.FileNode)
-			dumpNode = func(n *models.FileNode) {
+			var dumpNode func(n *models.FileNode, path string)
+			dumpNode = func(n *models.FileNode, path string) {
 				nodeType := "Directory"
 				if !n.IsDir {
 					nodeType = n.Ext
 				}
 				_ = writer.Write([]string{
-					n.Path,
+					path,
 					n.Name,
 					nodeType,
 					strconv.FormatInt(n.Size, 10),
@@ -676,18 +752,19 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 					time.Unix(n.Mtime, 0).UTC().Format(time.RFC3339),
 				})
 				for _, child := range n.Children {
-					dumpNode(child)
+					dumpNode(child, models.JoinPath(path, child.Name))
 				}
 			}
-			dumpNode(snapshot.Root)
+			dumpNode(snapshot.Root, snapshot.RootPath)
 		}
 		writer.Flush()
 		return
 	}
 
+	// Full-fidelity export: every node, with paths, streamed.
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s.json\"", filename))
-	_ = json.NewEncoder(w).Encode(snapshot)
+	_ = writeSnapshotJSON(w, snapshot, treeWriteOptions{IncludePaths: true})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

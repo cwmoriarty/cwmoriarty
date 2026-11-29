@@ -48,15 +48,18 @@ export const FileTypes: React.FC<FileTypesProps> = ({ extensions, onSelectExtens
     }
   };
 
+  const ariaSortFor = (col: SortKey): 'ascending' | 'descending' | 'none' =>
+    sortBy === col ? (sortAsc ? 'ascending' : 'descending') : 'none';
+
   const SortIcon = ({ col }: { col: SortKey }) => {
     if (sortBy !== col) return null;
-    return sortAsc ? <ArrowUp size={12} strokeWidth={1.75} /> : <ArrowDown size={12} strokeWidth={1.75} />;
+    return sortAsc ? <ArrowUp size={12} strokeWidth={1.75} aria-hidden="true" /> : <ArrowDown size={12} strokeWidth={1.75} aria-hidden="true" />;
   };
 
   if (extensions.length === 0) {
     return (
       <div className="empty-state">
-        <Tag size={28} strokeWidth={1.5} />
+        <Tag size={28} strokeWidth={1.5} aria-hidden="true" />
         <div className="empty-state-title">No file type data</div>
         <div className="empty-state-desc">
           Run a scan to see storage consumption grouped by file extension.
@@ -70,8 +73,10 @@ export const FileTypes: React.FC<FileTypesProps> = ({ extensions, onSelectExtens
       <div className="table-filter-bar">
         <input
           type="search"
+          data-view-search
           className="dsm-input"
           placeholder="Filter extensions"
+          aria-label="Filter file extensions"
           value={filterText}
           onChange={(e) => setFilterText(e.target.value)}
         />
@@ -84,20 +89,26 @@ export const FileTypes: React.FC<FileTypesProps> = ({ extensions, onSelectExtens
         <table className="dsm-table">
           <thead>
             <tr>
-              <th style={{ width: '160px' }} className="sortable" onClick={() => handleSort('ext')}>
-                <span className="th-inner">Extension <SortIcon col="ext" /></span>
+              <th scope="col" style={{ width: '160px' }} className="sortable" aria-sort={ariaSortFor('ext')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleSort('ext')}>
+                  <span>Extension</span> <SortIcon col="ext" />
+                </button>
               </th>
-              <th style={{ width: '200px' }} className="sortable" onClick={() => handleSort('size')}>
-                <span className="th-inner">Share</span>
+              <th scope="col" style={{ width: '200px' }}>Share</th>
+              <th scope="col" style={{ width: '120px' }} className="sortable num" aria-sort={ariaSortFor('size')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleSort('size')}>
+                  <span>Logical size</span> <SortIcon col="size" />
+                </button>
               </th>
-              <th style={{ width: '120px' }} className="sortable num" onClick={() => handleSort('size')}>
-                <span className="th-inner">Logical size <SortIcon col="size" /></span>
+              <th scope="col" style={{ width: '120px' }} className="sortable num" aria-sort={ariaSortFor('allocated')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleSort('allocated')}>
+                  <span>Allocated</span> <SortIcon col="allocated" />
+                </button>
               </th>
-              <th style={{ width: '120px' }} className="sortable num" onClick={() => handleSort('allocated')}>
-                <span className="th-inner">Allocated <SortIcon col="allocated" /></span>
-              </th>
-              <th style={{ width: '100px' }} className="sortable num" onClick={() => handleSort('count')}>
-                <span className="th-inner">Files <SortIcon col="count" /></span>
+              <th scope="col" style={{ width: '100px' }} className="sortable num" aria-sort={ariaSortFor('count')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleSort('count')}>
+                  <span>Files</span> <SortIcon col="count" />
+                </button>
               </th>
             </tr>
           </thead>

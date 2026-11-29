@@ -1,57 +1,62 @@
-# SynDirStat Architecture & Technical Design
+# SynDirStat Architecture
 
 ## 1. Overview
-SynDirStat is an open-source, native Synology DiskStation Manager (DSM 7.x & 6.x) storage visualization tool. It is architected as an independent standalone Go binary embedding a compiled React + TypeScript + D3.js web application, with persistent SQLite historical scan storage.
+
+SynDirStat is a standalone storage analyzer for Synology DiskStation Manager (DSM 7). It ships as a statically linked Go HTTP daemon embedding a compiled React, TypeScript, and D3 web interface, backed by an embedded SQLite WAL database.
 
 ```
 +-------------------------------------------------------------------------------+
-|                             Synology DSM Desktop                              |
-|   (Iframe Window Launcher: /webman/3rdparty/syn-dirstat/index.cgi)            |
+|                             Synology DSM 7 Desktop                            |
+|       (App Launcher: SYNO.SDS.SynDirStat.Instance -> http://<nas>:8742/)      |
 +-------------------------------------------------------------------------------+
-                                      │
-                                      ▼
+                                       |
+                                       v
 +-------------------------------------------------------------------------------+
 |                      SynDirStat Embedded HTTP Daemon (Go)                     |
 |                                                                               |
-|  [REST API & SSE Engine]  ◄──►  [Fast Directory Crawler] ──► [POSIX Filesystem|
-|            │                                                  (/volume1...)]  |
-|            ▼                                                                  |
-|  [SQLite WAL Database]                                                        |
+|  [REST API, Auth & SSE]  <-->  [Concurrent Scanner]  -->  [POSIX / Btrfs FS]  |
+|            |                            |                  (/volume1, shares) |
+|            v                            v                                     |
+|  [SQLite WAL Database]        [Recurring Scheduler]                           |
 |  (/var/packages/syn-dirstat/var/syndirstat.db)                                |
 |                                                                               |
-|  [Embedded React / D3.js Assets]                                              |
-|  (//go:embed dist/*)                                                          |
+|  [Embedded React + Canvas UI]                                                 |
+|  (//go:embed all:dist)                                                        |
 +-------------------------------------------------------------------------------+
 ```
 
 ---
 
-## 2. Component Architecture
+## 2. Components
 
-### Backend: Go (`syndirstat`)
-- **Runtime Independence**: The compiled Go binary is 100% statically linked (`CGO_ENABLED=0`). It does not require Docker, Python, Node.js, or external shared libraries on the NAS.
-- **Embedded Web Assets**: Uses Go's standard `embed.FS` to bundle all compiled React HTML, CSS, JavaScript, and SVG icons directly into the binary.
-- **Filesystem Traversal (`internal/scanner`)**:
-  - Employs low-level `os.ReadDir` to interface with Linux kernel directory entries (`getdents64`).
-  - Separates logical file size (`fi.Size()`) from physical allocation (`Sys().(*syscall.Stat_t).Blocks * 512`).
-  - Ignores symlinks to prevent circular references and artificial volume over-counting.
-  - Detects Synology-specific metadata directories (`@eaDir`, `@syno_ea`, `#recycle`).
-- **Persistence & Historical Comparisons (`internal/db`)**:
-  - Pure-Go SQLite engine (`modernc.org/sqlite`) running in Write-Ahead Logging (WAL) mode.
-  - Gzip-compressed snapshot tree serialization to minimize database footprint on low-spec NAS devices.
-  - Differential comparison engine identifies newly added files, deleted files, modified files, and growing or shrinking directory trees.
+### Backend (`backend/`)
+- **Zero External Dependencies**: Compiled with `CGO_ENABLED=0` for `linux/amd64` and `linux/arm64`. Runs directly as DSM's unprivileged `syn-dirstat` package user (`conf/privilege`).
+- **Concurrent Scanner (`internal/scanner`, `internal/dsm`)**:
+  - Uses bounded worker concurrency over `os.ReadDir` (`getdents64`) with atomic progress counters streamed via Server-Sent Events (`/api/scan/events`).
+  - Separates logical size (`Size()`) from physical disk blocks (`Blocks * 512`) and deduplicates hardlinked `(dev, ino)` pairs so shared inodes are counted once in physical allocation.
+  - Parses `/proc/mounts` on Linux for `OneFilesystem` boundary checks so Btrfs shared-folder subvolumes under `/volume1` (which carry distinct `st_dev` IDs) are scanned cleanly without crossing into unrelated mounts.
+  - Tracks `#recycle` bin totals, `@eaDir` / `@syno_ea` metadata totals, and permission-denied directories without aborting the scan.
+- **Compact Tree Model & Persistence (`internal/models`, `internal/db`)**:
+  - `FileNode` stores only entry names and reconstructs full paths during traversal, cutting in-memory tree size and gzip-compressed SQLite blobs roughly in half on million-file volumes.
+  - Lockstep recursive tree diffing (`DiffSnapshots`) computes exact created, deleted, modified, growing, and shrinking counts while retaining the top 500 largest changes in bounded memory.
+- **HTTP Streaming & LAN Security (`internal/api`)**:
+  - Buffered streaming JSON encoder (`treejson.go`) folds long tails beyond `2,000` entries per folder into an `[aggregate]` summary node for UI responsiveness while `/api/export` streams every node with full paths as CSV or JSON.
+  - Weak `ETag` (`304 Not Modified`) caching and pooled `gzip` compression minimize LAN transfer overhead.
+  - Enforces same-origin checks on mutating requests and supports optional PBKDF2-SHA256 (`100,000` iterations) password authentication with signed `HttpOnly` cookies and brute-force rate limiting.
 
-### Frontend: React + TypeScript + Vite + D3.js
-- **Squarified Treemap Layout**: Uses D3's squarified treemap tiling algorithm (`d3.treemapSquarify.ratio(1)`).
-- **Cushion Shading Engine**: Simulates parabolic ridge lighting with specular gradients and radial bevels to recreate SequoiaView / WinDirStat cushion treemaps on HTML5 Canvas.
-- **Responsive Tables**: Complies with modern web standards with sticky headers and container queries (`responsive-table` pattern).
-- **Real-Time Telemetry**: Uses Server-Sent Events (SSE) to display files scanned per second and live path updates without polling.
+### Frontend (`frontend/`)
+- **Visibility-Pruned Cushion Treemap (`TreemapView.tsx`)**:
+  - Folds sub-pixel items per directory into proportional aggregate tiles prior to `d3.treemapSquarify` layout so large trees render without main-thread stalls.
+  - Separates static 2-axis cushion tile rendering from an overlay `<canvas>` backed by a 32×32 spatial grid for O(1) pointer hit-testing.
+- **Deferred Tables & Cleanup Filters (`DirectoryTree.tsx`, `FileList.tsx`, `FileTypes.tsx`)**:
+  - Uses `useDeferredValue`, single-pass O(N) subtree match marking, and file size/extension/modification-age filters to surface large stale files quickly.
 
 ---
 
-## 3. Storage Accounting: Logical Size vs. Physical Btrfs Allocation
-SynDirStat explicitly accounts for modern copy-on-write filesystems used on Synology NAS devices:
-1. **Btrfs Snapshots**: Shared extents between active files and volume snapshots do not consume additional disk blocks until modified.
-2. **Transparent Compression**: Compressed blocks (zstd/zlib) cause physical block allocation to be significantly lower than logical file size.
-3. **Inline Extents**: Files smaller than 2KB are stored directly inside metadata B-tree nodes.
-4. **Recycle Bins**: Files deleted by SMB/NFS clients persist in `#recycle` folders until purged.
+## 3. Logical Size vs. Physical Allocation on Btrfs
+
+SynDirStat reports both logical byte totals and physical block allocation to reflect Synology Btrfs behavior accurately:
+1. **Snapshots**: `#snapshot` and `@sharesnap` directories are skipped by default so historical Btrfs blocks are not counted multiple times alongside active files.
+2. **Transparent Compression**: Shared folders with `zstd` or `zlib` compression allocate fewer physical 512-byte blocks than their apparent logical size.
+3. **Inline Extents & Sparse Files**: Small files packed into Btrfs metadata nodes and sparse VM images report exact allocated blocks separately from logical file length.
+4. **Recycle Bins**: SMB/AFP deleted files retained under `#recycle` are tallied explicitly on the Overview tab with one-click inspection.

@@ -118,9 +118,54 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
       return { rects: [], branchBoxes: [], spatialGrid: emptyGrid };
     }
 
+    // Visibility-pruned hierarchy. Laying out every file of a volume (millions of leaves)
+    // froze the tab for seconds; anything below the minimum tile area is invisible anyway.
+    // Each directory keeps children large enough to draw, and folds the rest into one
+    // "small items" tile so proportions stay exact.
+    const viewArea = canvasSize.width * canvasSize.height;
+    const minArea = Math.max(1, minRectSize);
+    const bytesThreshold = (minArea * Math.max(1, currentZoomNode.size)) / viewArea;
+    const visibleKids = new Map<FileNode, FileNode[] | null>();
+    const childrenOf = (d: FileNode): FileNode[] | null => {
+      const cached = visibleKids.get(d);
+      if (cached !== undefined) return cached;
+      let result: FileNode[] | null = null;
+      if (d.is_dir && d.children && d.children.length > 0 && (d === currentZoomNode || d.size >= bytesThreshold * 2)) {
+        const kept: FileNode[] = [];
+        let restSize = 0;
+        let restAlloc = 0;
+        let restItems = 0;
+        for (const c of d.children) {
+          if (c.size >= bytesThreshold) {
+            kept.push(c);
+          } else {
+            restSize += c.size;
+            restAlloc += c.allocated ?? c.size;
+            restItems += c.is_dir ? Math.max(1, c.files || 0) : c.is_aggregate ? c.files || 1 : 1;
+          }
+        }
+        if (restSize > 0) {
+          kept.push({
+            name: `${restItems.toLocaleString()} small items`,
+            path: `${d.path}/\u2026`,
+            is_dir: false,
+            size: restSize,
+            allocated: restAlloc,
+            mtime: 0,
+            ext: '[aggregate]',
+            files: restItems,
+            is_aggregate: true,
+          });
+        }
+        result = kept.length > 0 ? kept : null;
+      }
+      visibleKids.set(d, result);
+      return result;
+    };
+
     const hierarchy = d3
-      .hierarchy<FileNode>(currentZoomNode)
-      .sum((d) => (d.is_dir ? 0 : d.size))
+      .hierarchy<FileNode>(currentZoomNode, childrenOf)
+      .sum((d) => (visibleKids.get(d) ? 0 : d.size))
       .sort((a, b) => (b.value || 0) - (a.value || 0));
 
     const treemapLayout = d3
@@ -135,7 +180,6 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
 
     const leaves: RenderRect[] = [];
     const branches: BranchBox[] = [];
-    const minArea = Math.max(1, minRectSize);
 
     for (const child of hierarchy.children || []) {
       const box = child as d3.HierarchyRectangularNode<FileNode>;
@@ -161,14 +205,18 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
       const parentDir = leaf.parent && leaf.parent.data !== currentZoomNode ? leaf.parent.data : null;
 
       let color = '#6b7280';
-      if (colorBy === 'extension') {
+      if (leaf.data.is_aggregate) {
+        color = getExtensionColor('[aggregate]');
+      } else if (leaf.data.is_dir) {
+        color = getExtensionColor('[folder]');
+      } else if (colorBy === 'extension') {
         color = getExtensionColor(leaf.data.ext || '[no extension]');
       } else if (colorBy === 'folder') {
         const key = topBranch?.name || leaf.parent?.data.name || leaf.data.name;
         color = `hsl(${branchHue(key)}, 54%, 44%)`;
       } else if (colorBy === 'depth') {
-        const lightness = Math.max(26, 62 - leaf.depth * 6);
-        color = `hsl(214, 65%, ${lightness}%)`;
+        const lightness = Math.max(24, 60 - leaf.depth * 6);
+        color = `hsl(152, 42%, ${lightness}%)`;
       }
 
       const rr: RenderRect = {
@@ -248,8 +296,10 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
       ctx.fillStyle = r.color;
       ctx.fillRect(r.x0, r.y0, r.w, r.h);
 
-      // True 2-axis parabolic pillow bevel (vertical + horizontal light falloff)
-      if (isCushion && r.w > 4 && r.h > 4) {
+      // True 2-axis parabolic pillow bevel. Gradients are skipped for tiny tiles: they are
+      // the vast majority of tiles, cost two gradient objects each, and the shading is not
+      // perceptible below ~8px.
+      if (isCushion && r.w > 8 && r.h > 8) {
         const vGrad = ctx.createLinearGradient(r.x0, r.y0, r.x0, r.y1);
         vGrad.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
         vGrad.addColorStop(0.22, 'rgba(255, 255, 255, 0.06)');
@@ -345,7 +395,7 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
     }
 
     if (selectedRect) {
-      ctx.strokeStyle = '#2589ff';
+      ctx.strokeStyle = '#74c69d';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(
         selectedRect.x0 + 0.5,
@@ -427,21 +477,20 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
     }
   };
 
+  // Path-guided descent: O(depth x siblings) instead of a DFS over the whole tree per zoom.
   const breadcrumbs = useMemo(() => {
     if (!rootNode || !currentZoomNode) return [];
-    const chain: FileNode[] = [];
-    const findChain = (curr: FileNode, target: FileNode): boolean => {
-      chain.push(curr);
-      if (curr === target) return true;
-      if (curr.children) {
-        for (const child of curr.children) {
-          if (child.is_dir && findChain(child, target)) return true;
-        }
-      }
-      chain.pop();
-      return false;
-    };
-    findChain(rootNode, currentZoomNode);
+    const chain: FileNode[] = [rootNode];
+    const target = currentZoomNode.path;
+    let cur = rootNode;
+    while (cur !== currentZoomNode && cur.children) {
+      const next = cur.children.find(
+        (c) => c.is_dir && (c === currentZoomNode || target === c.path || target.startsWith(c.path + '/')),
+      );
+      if (!next) break;
+      chain.push(next);
+      cur = next;
+    }
     return chain;
   }, [rootNode, currentZoomNode]);
 
@@ -528,6 +577,7 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
           )}
           <input
             type="search"
+            data-view-search
             className="dsm-input dsm-search-sm"
             placeholder="Filter view"
             value={searchQuery}
@@ -596,8 +646,12 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
             <>
               <div className="tt-name">{hoveredRect.node.name}</div>
               <div className="tt-row">
-                <span>Path</span>
-                <strong className="mono">{hoveredRect.node.path}</strong>
+                <span>{hoveredRect.node.is_aggregate ? 'In folder' : 'Path'}</span>
+                <strong className="mono">
+                  {hoveredRect.node.is_aggregate
+                    ? hoveredRect.node.path.slice(0, -2) || '/'
+                    : hoveredRect.node.path}
+                </strong>
               </div>
               <div className="tt-row">
                 <span>Logical size</span>
@@ -607,16 +661,27 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
                 <span>Allocated</span>
                 <strong className="tabular">{formatBytes(hoveredRect.node.allocated ?? hoveredRect.node.size)}</strong>
               </div>
-              <div className="tt-row">
-                <span>Type</span>
-                <strong className="mono">
-                  {hoveredRect.node.is_dir ? 'Directory' : hoveredRect.node.ext || '[no extension]'}
-                </strong>
-              </div>
-              <div className="tt-row">
-                <span>Modified</span>
-                <strong className="tabular">{new Date(hoveredRect.node.mtime * 1000).toLocaleString()}</strong>
-              </div>
+              {hoveredRect.node.is_aggregate ? (
+                <div className="tt-row">
+                  <span>Contents</span>
+                  <strong>Grouped: too small to draw at this zoom</strong>
+                </div>
+              ) : (
+                <>
+                  <div className="tt-row">
+                    <span>Type</span>
+                    <strong className="mono">
+                      {hoveredRect.node.is_dir
+                        ? `Folder · ${(hoveredRect.node.files || 0).toLocaleString()} files`
+                        : hoveredRect.node.ext || '[no extension]'}
+                    </strong>
+                  </div>
+                  <div className="tt-row">
+                    <span>Modified</span>
+                    <strong className="tabular">{new Date(hoveredRect.node.mtime * 1000).toLocaleString()}</strong>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>
@@ -649,7 +714,7 @@ export const TreemapView: React.FC<TreemapViewProps> = ({
           </>
         ) : (
           <span>
-            Click block to inspect · Double-click to step into folder · <span className="keycap">Backspace</span> parent
+            Click block to inspect · Double-click to step into folder · <span className="keycap">Backspace</span> parent · <span className="keycap">/</span> filter
           </span>
         )}
       </div>

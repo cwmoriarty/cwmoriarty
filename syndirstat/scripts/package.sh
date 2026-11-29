@@ -13,6 +13,7 @@ REPO_ROOT="$(cd "${ROOT_DIR}/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build"
 BUILD_BIN_DIR="${BUILD_DIR}/bin"
 PACKAGING_DIR="${ROOT_DIR}/packaging"
+VERSION="1.1.0"
 
 if [ -d "${ROOT_DIR}/packages" ]; then
     PACKAGES_OUTPUT="${ROOT_DIR}/packages/syndirstat"
@@ -23,6 +24,7 @@ else
 fi
 
 mkdir -p "${PACKAGES_OUTPUT}"
+rm -f "${PACKAGES_OUTPUT}"/syn-dirstat-*.spk
 
 get_md5() {
     if command -v md5sum >/dev/null 2>&1; then
@@ -36,7 +38,7 @@ build_spk() {
     local ARCH_NAME="$1"       # e.g., x86_64, arm64, all
     local BINARY_SOURCE="$2"   # syndirstat-amd64 or syndirstat-arm64
     local SPK_ARCH_STRING="$3" # full architecture list for INFO
-    local OUTPUT_SPK="${PACKAGES_OUTPUT}/syn-dirstat-${ARCH_NAME}-1.0.0.spk"
+    local OUTPUT_SPK="${PACKAGES_OUTPUT}/syn-dirstat-${ARCH_NAME}-${VERSION}.spk"
     local WORK_DIR="${BUILD_DIR}/work_${ARCH_NAME}"
 
     echo ">>> Assembling SPK: ${OUTPUT_SPK} (Target: ${ARCH_NAME})..."

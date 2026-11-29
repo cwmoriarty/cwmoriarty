@@ -25,8 +25,10 @@ else
     DEST_ROOT="${ROOT_DIR}"
 fi
 
+VERSION="1.1.0"
+SPK_VERSION="1.1.0-0001"
 BASE_URL="https://cpan.zip"
-RELEASE_BASE="https://github.com/cwmoriarty/cwmoriarty/releases/download/v1.0.0"
+RELEASE_BASE="https://github.com/cwmoriarty/cwmoriarty/releases/download/v${VERSION}"
 
 mkdir -p "${REPO_DIR}"
 
@@ -47,9 +49,9 @@ get_sha256() {
     fi
 }
 
-X86_SPK="${PACKAGES_DIR}/syn-dirstat-x86_64-1.0.0.spk"
-ARM_SPK="${PACKAGES_DIR}/syn-dirstat-arm64-1.0.0.spk"
-ALL_SPK="${PACKAGES_DIR}/syn-dirstat-all-1.0.0.spk"
+X86_SPK="${PACKAGES_DIR}/syn-dirstat-x86_64-${VERSION}.spk"
+ARM_SPK="${PACKAGES_DIR}/syn-dirstat-arm64-${VERSION}.spk"
+ALL_SPK="${PACKAGES_DIR}/syn-dirstat-all-${VERSION}.spk"
 
 X86_MD5=$(get_md5 "${X86_SPK}")
 ARM_MD5=$(get_md5 "${ARM_SPK}")
@@ -77,12 +79,12 @@ cat <<EOF > "${REPO_DIR}/packages.json"
   "packages": [
     {
       "package": "syn-dirstat",
-      "version": "1.0.0-0001",
+      "version": "${SPK_VERSION}",
       "dname": "SynDirStat",
       "name": "SynDirStat",
-      "desc": "Free, open-source native Synology DSM 7 storage analysis application inspired by WinDirStat, WizTree, SequoiaView, and SpaceSniffer. Features high-speed scanning, squarified cushion treemaps, and historical snapshot comparisons.",
-      "link": "${BASE_URL}/packages/syndirstat/syn-dirstat-all-1.0.0.spk",
-      "fallback_link": "${RELEASE_BASE}/syn-dirstat-all-1.0.0.spk",
+      "desc": "Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication and Btrfs subvolume boundary awareness, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.",
+      "link": "${BASE_URL}/packages/syndirstat/syn-dirstat-all-${VERSION}.spk",
+      "fallback_link": "${RELEASE_BASE}/syn-dirstat-all-${VERSION}.spk",
       "md5": "${ALL_MD5}",
       "sha256": "${ALL_SHA256}",
       "size": ${ALL_SIZE},
@@ -108,7 +110,7 @@ cat <<EOF > "${REPO_DIR}/packages.json"
       "maintainer_url": "https://github.com/cwmoriarty",
       "distributor": "cwmoriarty",
       "distributor_url": "${BASE_URL}/",
-      "changelog": "Initial release of SynDirStat with squarified cushion treemaps, SQLite historical scan diffing, and DSM 7 native integration.",
+      "changelog": "${SPK_VERSION}: Fixed Btrfs shared-folder subvolume scanning, halved tree memory usage, added streaming snapshots with ETag caching, optional access password lock, live scan ETA, and file age filtering.",
       "arch": [
         "noarch",
         "all",
@@ -139,19 +141,39 @@ cat <<EOF > "${DEST_ROOT}/index.html"
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
   <title>cpan.zip — Synology Package Repository</title>
   <style>
     :root {
+      color-scheme: dark;
       --bg: #141415;
       --surface: #19191b;
       --raised: #232325;
+      --hover: #2c2c2f;
       --border: rgba(237, 237, 237, 0.08);
       --border-strong: rgba(237, 237, 237, 0.16);
       --text: #ededed;
       --text-secondary: #a1a1a6;
       --text-muted: #85858b;
-      --accent: #2589ff;
+      --accent: #74c69d;
+      --accent-subtle: rgba(116, 198, 157, 0.14);
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --bg: #fafafa;
+        --surface: #ffffff;
+        --raised: #f4f4f5;
+        --hover: #eaeaec;
+        --border: rgba(23, 23, 23, 0.08);
+        --border-strong: rgba(23, 23, 23, 0.16);
+        --text: #171717;
+        --text-secondary: #525252;
+        --text-muted: #737373;
+        --accent: #2d6a4f;
+        --accent-subtle: rgba(45, 106, 79, 0.11);
+      }
     }
     *, *::before, *::after { box-sizing: border-box; }
     body {
@@ -166,7 +188,7 @@ cat <<EOF > "${DEST_ROOT}/index.html"
       justify-content: center;
       -webkit-font-smoothing: antialiased;
     }
-    .container {
+    main {
       max-width: 720px;
       width: 100%;
     }
@@ -212,7 +234,10 @@ cat <<EOF > "${DEST_ROOT}/index.html"
     .version-meta {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 12px;
-      color: var(--text-muted);
+      color: var(--accent);
+      background: var(--accent-subtle);
+      padding: 2px 8px;
+      border-radius: 4px;
     }
     .steps {
       margin: 0;
@@ -252,7 +277,11 @@ cat <<EOF > "${DEST_ROOT}/index.html"
     }
     .spk-link:hover {
       border-color: var(--border-strong);
-      background: #2c2c2f;
+      background: var(--hover);
+    }
+    .spk-link:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
     .spk-label {
       display: flex;
@@ -274,40 +303,40 @@ cat <<EOF > "${DEST_ROOT}/index.html"
   </style>
 </head>
 <body>
-  <div class="container">
+  <main>
     <h1>cpan.zip</h1>
     <p class="subtitle">Synology DSM 7 package repository and direct SPK downloads for SynDirStat.</p>
 
     <div class="card">
       <div class="card-header">
         <h2 class="card-title">
-          <img src="packages/syndirstat/icon_256.png" alt="SynDirStat icon">
+          <img src="packages/syndirstat/icon_256.png" alt="">
           <span>SynDirStat</span>
         </h2>
-        <span class="version-meta">v1.0.0-0001</span>
+        <span class="version-meta">v${SPK_VERSION}</span>
       </div>
       <p style="margin: 0; color: var(--text-secondary);">
-        Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.
+        Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication and Btrfs subvolume boundary awareness, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.
       </p>
 
       <div class="spk-links">
-        <a class="spk-link" href="packages/syndirstat/syn-dirstat-all-1.0.0.spk">
+        <a class="spk-link" href="packages/syndirstat/syn-dirstat-all-${VERSION}.spk">
           <span class="spk-label">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
             <span><strong>Universal (noarch)</strong> — Recommended for DSM 7 models (x86_64 and ARM64)</span>
           </span>
           <span class="spk-meta">${ALL_HR} · SPK</span>
         </a>
-        <a class="spk-link" href="packages/syndirstat/syn-dirstat-x86_64-1.0.0.spk">
+        <a class="spk-link" href="packages/syndirstat/syn-dirstat-x86_64-${VERSION}.spk">
           <span class="spk-label">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
             <span><strong>x86_64</strong> — Intel and AMD 64-bit NAS models</span>
           </span>
           <span class="spk-meta">${X86_HR} · SPK</span>
         </a>
-        <a class="spk-link" href="packages/syndirstat/syn-dirstat-arm64-1.0.0.spk">
+        <a class="spk-link" href="packages/syndirstat/syn-dirstat-arm64-${VERSION}.spk">
           <span class="spk-label">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
             <span><strong>ARM64</strong> — Realtek RTD1296, RTD1619b, and ARM 64-bit models</span>
           </span>
           <span class="spk-meta">${ARM_HR} · SPK</span>
@@ -331,7 +360,7 @@ cat <<EOF > "${DEST_ROOT}/index.html"
         <li>Click <strong>OK</strong>, then browse the <strong>Community</strong> tab.</li>
       </ol>
     </div>
-  </div>
+  </main>
 </body>
 </html>
 EOF

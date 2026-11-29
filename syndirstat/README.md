@@ -1,36 +1,36 @@
 # SynDirStat
 
-Native storage visualization and analysis package for Synology DiskStation Manager (DSM 7).
+Storage capacity and treemap analyzer for Synology DiskStation Manager (DSM 7).
 
-**SynDirStat** inspects Synology volumes using concurrent POSIX traversal, maps directory trees into interactive squarified and cushion treemaps, and stores compressed SQLite scan snapshots for historical change analysis.
+**SynDirStat** scans Synology volumes using bounded concurrent POSIX traversal, maps directory hierarchies into interactive squarified and cushion treemaps, and stores compressed SQLite snapshots for historical comparison.
 
 ---
 
 ## Features
 
 - **Squarified and Cushion Treemaps**:
-  - D3 squarified layout rendered with two-layer Canvas caching for responsive hover and zoom.
+  - Visibility-pruned D3 squarified layout rendered with two-layer Canvas caching and a 32×32 spatial hit-test grid.
   - Configurable 3D cushion ridge shading or flat tiles, colored by file extension, folder branch, or tree depth.
-  - Breadcrumb navigation, step-in folder zoom, and instant view filtering.
-- **Historical Snapshots and Comparison**:
-  - Stores gzip-compressed directory snapshots in an embedded SQLite WAL database.
-  - Compares any two snapshots to list growing directories, shrinking directories, created files, deleted files, and modified files.
-  - Configurable snapshot retention limits and manual pruning.
-- **Concurrent Filesystem Scanner**:
-  - Bounded parallel traversal using `os.ReadDir` with lock-free atomic telemetry over SSE.
-  - Tracks both logical file size and physical disk allocation with hardlink inode deduplication.
-  - Skips `#snapshot` / `@sharesnap` trees and stays on a single filesystem by default to avoid double-counting.
-- **Native DSM 7 Package**:
-  - Self-contained Go binary with embedded React frontend (`CGO_ENABLED=0`), zero runtime dependencies.
-  - Runs unprivileged under Synology `package` permissions (`conf/privilege`).
-  - Export full scan snapshots as CSV or JSON.
+  - Breadcrumb navigation, step-in folder zoom, and keyboard shortcuts (`1`–`7` tabs, `/` filter, `Backspace` parent).
+- **Historical Snapshots and Scheduled Scans**:
+  - Stores gzip-compressed directory snapshots in an embedded SQLite WAL database with ETag HTTP caching.
+  - Compares any two snapshots in bounded memory to report exact change counts and the largest growing/shrinking folders and created, deleted, or modified files.
+  - Built-in recurring scan scheduler (`hourly`, `daily`, `weekly`) and configurable retention pruning.
+- **Accurate NAS & Btrfs Accounting**:
+  - Bounded parallel `os.ReadDir` traversal with live SSE progress, byte-rate ETA, and hardlink inode deduplication.
+  - Respects Linux `/proc/mounts` boundaries so Btrfs shared-folder subvolumes under `/volume1` are traversed while external mounts and `#snapshot` / `@sharesnap` trees stay isolated.
+  - Reports `#recycle` bin usage, `@eaDir` metadata overhead, Btrfs mount compression, and skipped permission-restricted folders.
+- **Native DSM 7 Package & LAN Security**:
+  - Self-contained static Go binary with embedded React frontend (`CGO_ENABLED=0`), zero runtime dependencies.
+  - Runs unprivileged under Synology `package` permissions (`conf/privilege`) with same-origin CSRF enforcement and optional PBKDF2-SHA256 access password protection.
+  - Streams full scan exports as CSV or JSON, and filters individual files by size, extension, and modification age.
 
 ---
 
-## Installation on Synology DSM
+## Installation on Synology DSM 7
 
 ### Manual Install (Direct SPK)
-1. Download `syn-dirstat-all-1.0.0.spk` (universal x86_64 + ARM64) from [https://cpan.zip](https://cpan.zip).
+1. Download `syn-dirstat-all-1.1.0.spk` (universal x86_64 + ARM64) from [https://cpan.zip](https://cpan.zip).
 2. Open **Package Center** in DSM and click **Manual Install**.
 3. Upload the `.spk` file and complete the wizard.
 
@@ -66,7 +66,7 @@ Native storage visualization and analysis package for Synology DiskStation Manag
 ### Run Tests
 ```bash
 cd backend
-go test -race -v ./...
+go test -race -count=1 ./...
 ```
 
 ---

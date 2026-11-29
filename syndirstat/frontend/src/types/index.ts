@@ -30,6 +30,7 @@ export interface FileNode {
   children?: FileNode[];
   is_recycle?: boolean;
   is_syno_meta?: boolean;
+  is_aggregate?: boolean;
   error?: string;
 }
 
@@ -114,6 +115,7 @@ export interface ScanProgress {
   error?: string;
   has_result: boolean;
   snapshot_id?: string;
+  estimated_bytes?: number;
 }
 
 export interface ChangedFile {
@@ -145,6 +147,11 @@ export interface ComparisonResult {
   path: string;
   net_bytes_diff: number;
   net_files_diff: number;
+  created_count?: number;
+  deleted_count?: number;
+  modified_count?: number;
+  growing_count?: number;
+  shrinking_count?: number;
   created_files: ChangedFile[];
   deleted_files: ChangedFile[];
   modified_files: ChangedFile[];
@@ -171,3 +178,8 @@ export type ViewTab =
   | 'filetypes'
   | 'history'
   | 'settings';
+
+export interface AuthStatus {
+  enabled: boolean;
+  authenticated: boolean;
+}

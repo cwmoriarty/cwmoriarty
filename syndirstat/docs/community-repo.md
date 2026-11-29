@@ -1,32 +1,28 @@
-# Synology Community Package Repository Specifications
+# Synology Community Package Repository
 
-## 1. Package Repository Architecture
+## 1. Repository Endpoints
 
-Synology Package Center queries community package sources via HTTP/HTTPS. The repository index is hosted statically using GitHub Pages:
+Synology Package Center queries community package sources via HTTP `POST` and `GET`. The repository is served at `https://cpan.zip` via a Cloudflare Worker fronting GitHub Pages (`cwmoriarty/cwmoriarty`):
 
-- **Repository Root**: `https://cwmoriarty.github.io/cpan.zip/`
-- **Catalog JSON Feed**: `https://cwmoriarty.github.io/cpan.zip/repository/packages.json`
-- **Catalog Index**: `https://cwmoriarty.github.io/cpan.zip/repository/package-index`
+- **Package Source URL**: `https://cpan.zip`
+- **Catalog JSON Feed**: `https://cpan.zip/packages.json`
+- **Direct SPK Directory**: `https://cpan.zip/packages/syndirstat/`
 
 ---
 
-## 2. Hardware Architecture Compatibility Matrix
+## 2. Hardware Architecture Matrix
 
-| Synology Architecture | Platform | Processor Families | Supported SPK |
+| Synology Architecture | Platform | Processor Families | SPK Package |
 |---|---|---|---|
-| `x86_64` | Intel / AMD 64-bit | Gemini Lake, Apollo Lake, Broadwell, Denverton, Ryzen V1000/R1000 | `syn-dirstat-x86_64-1.0.0.spk` |
-| `arm64` | Realtek / ARM 64-bit | RTD1296 (DS218, DS418), RTD1619B (DS223, DS423) | `syn-dirstat-arm64-1.0.0.spk` |
-| `all` / `noarch` | Universal | All DSM 7.0+ compliant models | `syn-dirstat-all-1.0.0.spk` |
+| `all` / `noarch` | Universal | All DSM 7.0+ x86_64 and ARM64 models | `syn-dirstat-all-1.1.0.spk` |
+| `x86_64` | Intel / AMD 64-bit | Gemini Lake, Apollo Lake, Broadwell, Denverton, Ryzen V1000/R1000, EPYC | `syn-dirstat-x86_64-1.1.0.spk` |
+| `arm64` | Realtek / ARM 64-bit | RTD1296, RTD1619B, Armada 37xx, Alpine | `syn-dirstat-arm64-1.1.0.spk` |
 
 ---
 
-## 3. Automated Release Lifecycle
+## 3. Build and Release Pipeline
 
-When a version tag (e.g. `v1.0.0`) is pushed to GitHub:
-1. GitHub Actions workflow `.github/workflows/syndirstat-publish.yml` executes.
-2. The React frontend is compiled and embedded into the Go binary.
-3. Statically linked ELF binaries are built for `amd64` and `arm64`.
-4. Synology SPKs are assembled, validated, and signed with MD5 & SHA256 checksums.
-5. GitHub Releases publishes the binary assets.
-6. The community package index (`packages.json`) is refreshed.
-7. GitHub Pages deploys the updated catalog feed automatically.
+1. `./scripts/build.sh` compiles the React + TypeScript frontend, embeds `dist/` into `backend/cmd/syndirstat/dist`, and cross-compiles static Go binaries (`CGO_ENABLED=0`) for `linux/amd64` and `linux/arm64`.
+2. `./scripts/package.sh` invokes `scripts/build_spk.py` (`tarfile.GNU_FORMAT`) to assemble `package.tgz` and outer `.spk` archives with root tar ownership, `package` privilege configuration, lifecycle scripts (`preinst`, `postinst`, `preupgrade`, `postupgrade`, `preuninst`, `postuninst`, `start-stop-status`), and MD5 checksums.
+3. `./scripts/update-repo.sh` computes MD5 and SHA256 digests and generates `packages.json`, `repository/packages.json`, `repository/package-index`, and `index.html`.
+4. `./publish-to-github.sh` syncs the updated packages, catalog manifests, and source snapshot to the `cwmoriarty/cwmoriarty` distribution repository.

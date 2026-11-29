@@ -153,20 +153,30 @@ func (s *Scheduler) executeSchedule(sched models.ScanSchedule) {
 
 	err := s.runScan(sched.Path)
 	finished := time.Now()
-	sched.LastRunAt = &finished
-	next := ComputeNextRun(sched, finished)
-	sched.NextRunAt = &next
+
+	// Re-read before saving so edits, pauses, or deletions made while the scan ran are preserved.
+	current, getErr := s.db.GetSchedule(sched.ID)
+	if getErr != nil || current == nil {
+		return
+	}
+	current.LastRunAt = &finished
+	if current.Enabled {
+		next := ComputeNextRun(*current, finished)
+		current.NextRunAt = &next
+	} else {
+		current.NextRunAt = nil
+	}
 
 	if err != nil {
-		sched.LastStatus = "error"
-		sched.LastError = err.Error()
+		current.LastStatus = "error"
+		current.LastError = err.Error()
 		log.Printf("[Scheduler] Scheduled scan for %s failed: %v", sched.Path, err)
 	} else {
-		sched.LastStatus = "ok"
-		sched.LastError = ""
+		current.LastStatus = "ok"
+		current.LastError = ""
 		log.Printf("[Scheduler] Scheduled scan for %s completed (started %s)", sched.Path, now.Format(time.RFC3339))
 	}
-	_ = s.db.SaveSchedule(&sched)
+	_ = s.db.SaveSchedule(current)
 }
 
 func clamp(v, lo, hi int) int {

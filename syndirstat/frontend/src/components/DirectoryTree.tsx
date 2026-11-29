@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -9,6 +9,7 @@ import {
   FolderOpen,
   FolderTree,
   Grid2x2,
+  Layers,
   Lock,
   Trash2,
 } from 'lucide-react';
@@ -85,8 +86,10 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({
 
   const totalRootSize = rootNode?.size || 1;
 
+  // Children arrive pre-sorted largest-first from the scanner, so the default view
+  // needs no per-render copy or sort.
   const sortChildren = (children: FileNode[]) =>
-    [...children].sort((a, b) => {
+    sortBy === 'size' && !sortAsc ? children : [...children].sort((a, b) => {
       if (sortBy === 'name') {
         const cmp = (a.name || '').localeCompare(b.name || '');
         return sortAsc ? cmp : -cmp;
@@ -109,8 +112,9 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({
       return sortAsc ? diff : -diff;
     });
 
-  // When filtering, recursively discover matching paths across the entire tree
-  const normalizedFilter = filterText.trim().toLowerCase();
+  // Deferred so typing stays responsive while large trees are filtered in the background.
+  const deferredFilter = useDeferredValue(filterText);
+  const normalizedFilter = deferredFilter.trim().toLowerCase();
 
   const { flattenedRows, filterCapped } = useMemo(() => {
     if (!rootNode) return { flattenedRows: [] as FlatRow[], filterCapped: false };
@@ -118,24 +122,27 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({
     let capped = false;
 
     if (normalizedFilter) {
-      const hasMatchInSubtree = (node: FileNode): boolean => {
-        if (node.name.toLowerCase().includes(normalizedFilter)) return true;
-        if (node.is_dir && node.children) {
+      // One post-order pass marks every node that matches or has a matching descendant.
+      // (The previous per-node subtree search was O(nodes x depth) on every keystroke.)
+      const visible = new Set<FileNode>();
+      const mark = (node: FileNode): boolean => {
+        let hit = !node.is_aggregate && node.name.toLowerCase().includes(normalizedFilter);
+        if (node.children) {
           for (const c of node.children) {
-            if (hasMatchInSubtree(c)) return true;
+            if (mark(c)) hit = true;
           }
         }
-        return false;
+        if (hit) visible.add(node);
+        return hit;
       };
+      mark(rootNode);
 
       const traverseFiltered = (node: FileNode, depth: number) => {
         if (rows.length >= FILTER_ROW_CAP) {
           capped = true;
           return;
         }
-        const selfMatches = node.name.toLowerCase().includes(normalizedFilter);
-        const childMatches = !selfMatches && node.is_dir && node.children ? node.children.some(hasMatchInSubtree) : false;
-        if (!selfMatches && !childMatches) return;
+        if (!visible.has(node)) return;
 
         rows.push({ type: 'node', key: node.path, node, depth });
         if (node.is_dir && node.children) {
@@ -181,15 +188,18 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({
     return { flattenedRows: rows, filterCapped: false };
   }, [rootNode, expandedPaths, childLimits, sortBy, sortAsc, normalizedFilter]);
 
+  const ariaSortFor = (col: SortKey): 'ascending' | 'descending' | 'none' =>
+    sortBy === col ? (sortAsc ? 'ascending' : 'descending') : 'none';
+
   const SortIcon = ({ col }: { col: SortKey }) => {
     if (sortBy !== col) return null;
-    return sortAsc ? <ArrowUp size={12} strokeWidth={1.75} /> : <ArrowDown size={12} strokeWidth={1.75} />;
+    return sortAsc ? <ArrowUp size={12} strokeWidth={1.75} aria-hidden="true" /> : <ArrowDown size={12} strokeWidth={1.75} aria-hidden="true" />;
   };
 
   if (!rootNode) {
     return (
       <div className="empty-state">
-        <FolderTree size={28} strokeWidth={1.5} />
+        <FolderTree size={28} strokeWidth={1.5} aria-hidden="true" />
         <div className="empty-state-title">No scan loaded</div>
         <div className="empty-state-desc">
           Run a scan or load a saved snapshot from History to inspect the directory hierarchy.
@@ -203,8 +213,10 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({
       <div className="table-filter-bar">
         <input
           type="search"
+          data-view-search
           className="dsm-input"
           placeholder="Filter folders and files"
+          aria-label="Filter folders and files"
           value={filterText}
           onChange={(e) => setFilterText(e.target.value)}
         />
@@ -218,26 +230,36 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({
         <table className="dsm-table">
           <thead>
             <tr>
-              <th className="sortable" onClick={() => handleHeaderClick('name')}>
-                <span className="th-inner">Name <SortIcon col="name" /></span>
+              <th scope="col" className="sortable" aria-sort={ariaSortFor('name')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleHeaderClick('name')}>
+                  <span>Name</span> <SortIcon col="name" />
+                </button>
               </th>
-              <th style={{ width: '160px' }} className="sortable" onClick={() => handleHeaderClick('size')}>
-                <span className="th-inner">Share</span>
+              <th scope="col" style={{ width: '160px' }}>Share</th>
+              <th scope="col" style={{ width: '104px' }} className="sortable num" aria-sort={ariaSortFor('size')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleHeaderClick('size')}>
+                  <span>Size</span> <SortIcon col="size" />
+                </button>
               </th>
-              <th style={{ width: '104px' }} className="sortable num" onClick={() => handleHeaderClick('size')}>
-                <span className="th-inner">Size <SortIcon col="size" /></span>
+              <th scope="col" style={{ width: '104px' }} className="sortable num" aria-sort={ariaSortFor('allocated')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleHeaderClick('allocated')}>
+                  <span>Allocated</span> <SortIcon col="allocated" />
+                </button>
               </th>
-              <th style={{ width: '104px' }} className="sortable num" onClick={() => handleHeaderClick('allocated')}>
-                <span className="th-inner">Allocated <SortIcon col="allocated" /></span>
+              <th scope="col" style={{ width: '80px' }} className="sortable num" aria-sort={ariaSortFor('files')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleHeaderClick('files')}>
+                  <span>Files</span> <SortIcon col="files" />
+                </button>
               </th>
-              <th style={{ width: '80px' }} className="sortable num" onClick={() => handleHeaderClick('files')}>
-                <span className="th-inner">Files <SortIcon col="files" /></span>
+              <th scope="col" style={{ width: '80px' }} className="sortable num" aria-sort={ariaSortFor('dirs')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleHeaderClick('dirs')}>
+                  <span>Dirs</span> <SortIcon col="dirs" />
+                </button>
               </th>
-              <th style={{ width: '80px' }} className="sortable num" onClick={() => handleHeaderClick('dirs')}>
-                <span className="th-inner">Dirs <SortIcon col="dirs" /></span>
-              </th>
-              <th style={{ width: '112px' }} className="sortable num" onClick={() => handleHeaderClick('mtime')}>
-                <span className="th-inner">Modified <SortIcon col="mtime" /></span>
+              <th scope="col" style={{ width: '112px' }} className="sortable num" aria-sort={ariaSortFor('mtime')}>
+                <button type="button" className="th-sort-btn" onClick={() => handleHeaderClick('mtime')}>
+                  <span>Modified</span> <SortIcon col="mtime" />
+                </button>
               </th>
             </tr>
           </thead>
@@ -304,11 +326,22 @@ export const DirectoryTree: React.FC<DirectoryTreeProps> = ({
                           ) : (
                             <Folder size={16} strokeWidth={1.5} />
                           )
+                        ) : node.is_aggregate ? (
+                          <Layers size={16} strokeWidth={1.5} />
                         ) : (
                           <File size={16} strokeWidth={1.5} />
                         )}
                       </span>
-                      <span title={node.error ? `${node.path} — ${node.error}` : node.path}>
+                      <span
+                        className={node.is_aggregate ? 'text-muted' : undefined}
+                        title={
+                          node.is_aggregate
+                            ? 'Smallest items in this folder, grouped to keep the view fast'
+                            : node.error
+                              ? `${node.path} — ${node.error}`
+                              : node.path
+                        }
+                      >
                         {node.name}
                       </span>
                       {node.is_dir && !node.error && onOpenInTreemap && (

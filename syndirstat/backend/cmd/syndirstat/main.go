@@ -20,7 +20,7 @@ import (
 )
 
 // AppVersion is injected at build time via -ldflags="-X main.AppVersion=..."
-var AppVersion = "1.0.0"
+var AppVersion = "1.1.0"
 
 //go:embed all:dist
 var embeddedFrontend embed.FS

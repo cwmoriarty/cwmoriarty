@@ -76,3 +76,60 @@ func TestSchedulerTickExecutesOverdue(t *testing.T) {
 		t.Errorf("expected NextRunAt in future, got %v", updated.NextRunAt)
 	}
 }
+
+func TestSchedulerPreservesEditsAndDeletionsDuringRun(t *testing.T) {
+	database, err := db.NewDatabase(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewDatabase failed: %v", err)
+	}
+	defer database.Close()
+
+	past := time.Now().UTC().Add(-2 * time.Minute)
+	toDelete := &models.ScanSchedule{
+		Path:      t.TempDir(),
+		Frequency: "daily",
+		Hour:      2,
+		Enabled:   true,
+		NextRunAt: &past,
+	}
+	if err := database.SaveSchedule(toDelete); err != nil {
+		t.Fatalf("SaveSchedule failed: %v", err)
+	}
+
+	sDel := New(database, func() bool { return false }, func(path string) error {
+		_ = database.DeleteSchedule(toDelete.ID)
+		return nil
+	})
+	sDel.Tick(time.Now().UTC())
+
+	if list, _ := database.ListSchedules(); len(list) != 0 {
+		t.Fatalf("deleted schedule was resurrected after run: %+v", list)
+	}
+
+	toPause := &models.ScanSchedule{
+		Path:      t.TempDir(),
+		Frequency: "daily",
+		Hour:      4,
+		Enabled:   true,
+		NextRunAt: &past,
+	}
+	if err := database.SaveSchedule(toPause); err != nil {
+		t.Fatalf("SaveSchedule failed: %v", err)
+	}
+
+	sPause := New(database, func() bool { return false }, func(path string) error {
+		paused, _ := database.GetSchedule(toPause.ID)
+		paused.Enabled = false
+		_ = database.SaveSchedule(paused)
+		return nil
+	})
+	sPause.Tick(time.Now().UTC())
+
+	afterPause, err := database.GetSchedule(toPause.ID)
+	if err != nil {
+		t.Fatalf("GetSchedule failed: %v", err)
+	}
+	if afterPause.Enabled || afterPause.NextRunAt != nil || afterPause.LastStatus != "ok" {
+		t.Fatalf("expected paused state to survive scan completion, got %+v", afterPause)
+	}
+}

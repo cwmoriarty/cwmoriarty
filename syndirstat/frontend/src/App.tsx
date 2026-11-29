@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { X } from 'lucide-react';
 import { AppSettings, ViewTab, VolumeInfo, ScanSnapshot, ScanProgress } from './types';
 import {
+  AUTH_REQUIRED_EVENT,
+  fetchAuthStatus,
   fetchVolumes,
   fetchSettings,
   saveSettings,
@@ -19,6 +21,7 @@ import { FileList } from './components/FileList';
 import { FileTypes } from './components/FileTypes';
 import { HistoryView } from './components/HistoryView';
 import { SettingsView } from './components/SettingsView';
+import { LoginScreen } from './components/LoginScreen';
 
 const DEFAULT_SETTINGS: AppSettings = {
   retention_days: 30,
@@ -31,17 +34,26 @@ const DEFAULT_SETTINGS: AppSettings = {
   one_filesystem: true,
 };
 
-const TAB_ORDER: ViewTab[] = [
-  'overview',
-  'treemap',
-  'directories',
-  'files',
-  'filetypes',
-  'history',
-  'settings',
-];
+const TAB_ORDER: ViewTab[] = ['overview', 'treemap', 'directories', 'files', 'filetypes', 'history', 'settings'];
+
+const IDLE_PROGRESS: ScanProgress = {
+  active: false,
+  current_path: '',
+  scanned_files: 0,
+  scanned_dirs: 0,
+  scanned_bytes: 0,
+  elapsed_seconds: 0,
+  scan_rate: 0,
+  has_result: false,
+};
+
+type AuthState = 'checking' | 'locked' | 'ready';
 
 export const App: React.FC = () => {
+  const [authState, setAuthState] = useState<AuthState>('checking');
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [sessionKey, setSessionKey] = useState(0);
+
   const [currentTab, setCurrentTab] = useState<ViewTab>('overview');
   const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
   const [selectedPath, setSelectedPath] = useState<string>('');
@@ -53,25 +65,13 @@ export const App: React.FC = () => {
   const [dirFilter, setDirFilter] = useState<string | undefined>(undefined);
   const [fileExtFilter, setFileExtFilter] = useState<string | undefined>(undefined);
 
-  const [settings, setSettings] = useState<AppSettings>(() => {
-    const cachedTheme = localStorage.getItem('syndirstat_theme');
-    return {
-      ...DEFAULT_SETTINGS,
-      theme: cachedTheme === 'light' ? 'light' : 'dark',
-    };
-  });
+  const [settings, setSettings] = useState<AppSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    theme: localStorage.getItem('syndirstat_theme') === 'light' ? 'light' : 'dark',
+  }));
+  const settingsRef = useRef(settings);
 
-  const [progress, setProgress] = useState<ScanProgress>({
-    active: false,
-    current_path: '',
-    scanned_files: 0,
-    scanned_dirs: 0,
-    scanned_bytes: 0,
-    elapsed_seconds: 0,
-    scan_rate: 0,
-    has_result: false,
-  });
-
+  const [progress, setProgress] = useState<ScanProgress>(IDLE_PROGRESS);
   const wasActiveRef = useRef(false);
   const loadedSnapshotIdRef = useRef<string | undefined>(undefined);
 
@@ -80,12 +80,37 @@ export const App: React.FC = () => {
     localStorage.setItem('syndirstat_theme', settings.theme);
   }, [settings.theme]);
 
-  // Global keyboard shortcuts (1-7 switch tabs when not typing in a field)
+  // Access lock: check once, and re-lock whenever any request reports auth_required.
+  useEffect(() => {
+    fetchAuthStatus().then((st) => {
+      setAuthEnabled(st.enabled);
+      setAuthState(st.enabled && !st.authenticated ? 'locked' : 'ready');
+    });
+    const onAuthRequired = () => {
+      setAuthEnabled(true);
+      setAuthState('locked');
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+  }, []);
+
+  // Global keyboard shortcuts: 1-7 switch tabs, / focuses the current view's filter input
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.key === '/') {
+        const searchEl = document.querySelector<HTMLInputElement>('[data-view-search]');
+        if (searchEl) {
+          e.preventDefault();
+          setTimeout(() => {
+            searchEl.focus();
+            searchEl.select();
+          }, 0);
+        }
+        return;
+      }
       const num = parseInt(e.key, 10);
       if (num >= 1 && num <= TAB_ORDER.length) {
         setCurrentTab(TAB_ORDER[num - 1]);
@@ -95,35 +120,40 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const refreshVolumes = useCallback(() => {
+    fetchVolumes()
+      .then(setVolumes)
+      .catch(() => {});
+  }, []);
+
+  // Data bootstrap and live scan events; restarts after a successful sign-in.
   useEffect(() => {
+    if (authState !== 'ready') return;
     let mounted = true;
 
     const init = async () => {
       try {
         const [vols, serverSettings] = await Promise.all([
           fetchVolumes(),
-          fetchSettings().catch(() => DEFAULT_SETTINGS),
+          fetchSettings().catch(() => settingsRef.current),
         ]);
         if (!mounted) return;
         setVolumes(vols);
+        settingsRef.current = serverSettings;
         setSettings(serverSettings);
-        if (vols.length > 0) {
-          setSelectedPath(vols[0].mount_path);
-        }
+        setSelectedPath((prev) => prev || vols[0]?.mount_path || '');
 
         try {
           const latest = await fetchLatestSnapshot();
           if (mounted) {
-            setSnapshot(latest);
             loadedSnapshotIdRef.current = latest.id;
+            setSnapshot(latest);
           }
         } catch {
           // No previous snapshot yet
         }
       } catch (err: unknown) {
-        if (mounted) {
-          setErrorMsg(err instanceof Error ? err.message : 'Initialization failed');
-        }
+        if (mounted) setErrorMsg(err instanceof Error ? err.message : 'Initialization failed');
       }
     };
     init();
@@ -132,26 +162,22 @@ export const App: React.FC = () => {
       setProgress(p);
       if (p.active) {
         wasActiveRef.current = true;
-      } else {
-        if (p.error) {
-          setErrorMsg(p.error);
-        }
-        const isNewCompletion =
-          p.has_result &&
-          (wasActiveRef.current || (p.snapshot_id && p.snapshot_id !== loadedSnapshotIdRef.current));
-
-        wasActiveRef.current = false;
-        if (isNewCompletion) {
-          fetchLatestSnapshot()
-            .then((snap) => {
-              loadedSnapshotIdRef.current = snap.id;
-              setTreemapFocusPath(null);
-              setSnapshot(snap);
-            })
-            .catch((err: unknown) => {
-              setErrorMsg(err instanceof Error ? err.message : 'Failed loading scan result');
-            });
-        }
+        return;
+      }
+      if (p.error) setErrorMsg(p.error);
+      const isNewCompletion =
+        p.has_result && (wasActiveRef.current || (p.snapshot_id && p.snapshot_id !== loadedSnapshotIdRef.current));
+      const finishedScan = wasActiveRef.current;
+      wasActiveRef.current = false;
+      if (finishedScan) refreshVolumes();
+      if (isNewCompletion) {
+        fetchLatestSnapshot()
+          .then((snap) => {
+            loadedSnapshotIdRef.current = snap.id;
+            setTreemapFocusPath(null);
+            setSnapshot(snap);
+          })
+          .catch((err: unknown) => setErrorMsg(err instanceof Error ? err.message : 'Failed loading scan result'));
       }
     });
 
@@ -159,20 +185,28 @@ export const App: React.FC = () => {
       mounted = false;
       unsub();
     };
-  }, []);
+  }, [authState, sessionKey, refreshVolumes]);
 
-  const handleStartScan = async () => {
-    if (!selectedPath.trim()) return;
+  const runScan = useCallback(async (path: string) => {
+    if (!path.trim()) return;
     setErrorMsg(null);
     try {
-      await startScan(selectedPath, {
-        skip_snapshots: settings.skip_snapshots,
-        one_filesystem: settings.one_filesystem,
+      await startScan(path, {
+        skip_snapshots: settingsRef.current.skip_snapshots,
+        one_filesystem: settingsRef.current.one_filesystem,
       });
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to start scan');
     }
-  };
+  }, []);
+
+  const handleScanPath = useCallback(
+    (path: string) => {
+      setSelectedPath(path);
+      runScan(path);
+    },
+    [runScan],
+  );
 
   const handleCancelScan = async () => {
     try {
@@ -195,12 +229,15 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // Side effects stay out of the state updater (it may run twice); the ref keeps rapid
+  // successive patches from overwriting each other.
   const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      saveSettings(next).catch((err) => console.error('Failed persisting settings:', err));
-      return next;
-    });
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    setSettings(next);
+    saveSettings(next).catch((err: unknown) =>
+      setErrorMsg(err instanceof Error ? `Settings not saved: ${err.message}` : 'Settings not saved'),
+    );
   }, []);
 
   const handleInspectExtension = useCallback((ext: string) => {
@@ -218,6 +255,24 @@ export const App: React.FC = () => {
     setCurrentTab('treemap');
   }, []);
 
+  const handleSignedIn = useCallback(() => {
+    setAuthState('ready');
+    setSessionKey((k) => k + 1);
+  }, []);
+
+  const handleSignedOut = useCallback(() => {
+    setSnapshot(null);
+    setVolumes([]);
+    setAuthState('locked');
+  }, []);
+
+  if (authState === 'checking') {
+    return <div className="dsm-app" />;
+  }
+  if (authState === 'locked') {
+    return <LoginScreen onSuccess={handleSignedIn} />;
+  }
+
   return (
     <div className="dsm-app">
       <Navigation
@@ -226,24 +281,17 @@ export const App: React.FC = () => {
         volumes={volumes}
         selectedPath={selectedPath}
         onPathChange={setSelectedPath}
-        onStartScan={handleStartScan}
+        onStartScan={() => runScan(selectedPath)}
         onCancelScan={handleCancelScan}
         progress={progress}
         theme={settings.theme}
-        onToggleTheme={() =>
-          handleUpdateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
-        }
+        onToggleTheme={() => handleUpdateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}
       />
 
       {errorMsg && (
         <div className="app-banner app-banner-error" role="alert">
           <span>{errorMsg}</span>
-          <button
-            type="button"
-            className="dsm-btn dsm-btn-sm"
-            onClick={() => setErrorMsg(null)}
-            aria-label="Dismiss error"
-          >
+          <button type="button" className="dsm-btn dsm-btn-sm" onClick={() => setErrorMsg(null)} aria-label="Dismiss error">
             <X size={14} strokeWidth={1.5} />
           </button>
         </div>
@@ -258,6 +306,8 @@ export const App: React.FC = () => {
             onNavigateTab={setCurrentTab}
             onInspectExtension={handleInspectExtension}
             onInspectDirectoriesFilter={handleInspectDirectoriesFilter}
+            onScanPath={handleScanPath}
+            scanActive={progress.active}
           />
         )}
 
@@ -274,39 +324,26 @@ export const App: React.FC = () => {
         )}
 
         {currentTab === 'directories' && (
-          <DirectoryTree
-            rootNode={snapshot?.root || null}
-            initialFilter={dirFilter}
-            onOpenInTreemap={handleOpenInTreemap}
-          />
+          <DirectoryTree rootNode={snapshot?.root || null} initialFilter={dirFilter} onOpenInTreemap={handleOpenInTreemap} />
         )}
 
-        {currentTab === 'files' && (
-          <FileList
-            rootNode={snapshot?.root || null}
-            initialExt={fileExtFilter}
-          />
-        )}
+        {currentTab === 'files' && <FileList rootNode={snapshot?.root || null} initialExt={fileExtFilter} />}
 
         {currentTab === 'filetypes' && (
-          <FileTypes
-            extensions={snapshot?.extensions || []}
-            onSelectExtension={handleInspectExtension}
-          />
+          <FileTypes extensions={snapshot?.extensions || []} onSelectExtension={handleInspectExtension} />
         )}
 
         {currentTab === 'history' && (
-          <HistoryView
-            onLoadSnapshot={handleLoadSnapshot}
-            latestSnapshotId={snapshot?.id}
-            defaultPath={selectedPath}
-          />
+          <HistoryView onLoadSnapshot={handleLoadSnapshot} latestSnapshotId={snapshot?.id} defaultPath={selectedPath} />
         )}
 
         {currentTab === 'settings' && (
           <SettingsView
             settings={settings}
             onUpdateSettings={handleUpdateSettings}
+            authEnabled={authEnabled}
+            onAuthChanged={setAuthEnabled}
+            onSignedOut={handleSignedOut}
           />
         )}
       </main>

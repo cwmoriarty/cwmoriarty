@@ -1,50 +1,42 @@
 # Synology DSM 7 Installation & User Guide
 
-## 1. Adding the Community Package Repository
+## 1. Install via Community Package Source
 
-To install SynDirStat and receive automatic updates directly through Synology Package Center:
-
-1. Open your Synology DSM web desktop (`http://<nas-ip>:5000`).
-2. Open **Package Center**.
-3. Click the **Settings** button in the top-right corner.
-4. Switch to the **Package Sources** tab.
-5. Click **Add**:
-   - **Name**: `SynDirStat Community`
-   - **Location**: `https://cwmoriarty.github.io/cpan.zip/`
-6. Click **OK**.
-7. In Package Center, select the **Community** tab in the left sidebar.
-8. Locate **SynDirStat** and click **Install**.
+1. Sign in to Synology DSM (`7.0` or newer) and open **Package Center**.
+2. Click **Settings** (top-right) and open the **Package Sources** tab.
+3. Click **Add** and enter:
+   - **Name**: `cpan.zip`
+   - **Location**: `https://cpan.zip`
+4. Click **OK**, select the **Community** tab in the left sidebar, and install **SynDirStat**.
 
 ---
 
 ## 2. Manual SPK Installation
 
-If your NAS is not connected to the internet or you prefer offline installation:
+For offline NAS systems or manual installation:
 
-1. Download the appropriate `.spk` package from [`packages/syndirstat/`](file:///Users/cwm/Documents/dev/cpan.zip/packages/syndirstat/):
-   - **Intel / AMD 64-bit (Plus / XS / FS Series)**: `syn-dirstat-x86_64-1.0.0.spk`
-   - **ARM 64-bit (Value / J Series)**: `syn-dirstat-arm64-1.0.0.spk`
-   - **Universal / All Arch**: `syn-dirstat-all-1.0.0.spk`
-2. Open DSM **Package Center**.
-3. Click **Manual Install** (top-right).
-4. Browse and select the downloaded `.spk` file.
-5. Complete the installation wizard and start the application.
+1. Download the appropriate `.spk` from [https://cpan.zip](https://cpan.zip):
+   - **Universal (x86_64 + ARM64)**: `syn-dirstat-all-1.1.0.spk`
+   - **Intel / AMD 64-bit**: `syn-dirstat-x86_64-1.1.0.spk`
+   - **ARM 64-bit**: `syn-dirstat-arm64-1.1.0.spk`
+2. Open DSM **Package Center** and click **Manual Install**.
+3. Select the downloaded `.spk` file and complete the wizard.
 
 ---
 
-## 3. Launching SynDirStat
+## 3. Shared Folder Permissions on DSM 7
 
-Once installed:
-- Click the **Main Menu** (top-left launcher icon in DSM).
-- Click the **SynDirStat** icon.
-- SynDirStat will open in a native DSM window.
-- Select your target volume (e.g. `/volume1`) or shared folder and click **▶ Scan**.
+DSM 7 runs third-party packages as an unprivileged internal user (`syn-dirstat`). If a scan reports skipped folders under **Inaccessible folders** on the Overview tab:
+
+1. Open **Control Panel** -> **Shared Folder**.
+2. Select the shared folder and click **Edit** -> **Permissions**.
+3. Change the dropdown from *Local users* to **System internal user**.
+4. Check **Read only** next to `syn-dirstat` and click **Save**.
 
 ---
 
-## 4. Permissions & Security
+## 4. Security & LAN Access
 
-SynDirStat follows Synology DSM 7's strict security guidelines (`conf/privilege`):
-- Runs as an isolated service user (`syn-dirstat`) with membership in the `administrators` group to permit reading volume directory structures.
-- **Strictly Read-Only Analysis**: SynDirStat does not modify or delete any user files.
-- **Zero Telemetry**: No external network requests or tracking.
+- **Read-Only Scanning**: SynDirStat never modifies, moves, or deletes files on your volumes.
+- **Access Password**: SynDirStat listens on port `8742`. To restrict access on shared networks, open **Settings** -> **Access** inside SynDirStat and set an access password.
+- **No External Requests**: All scans, treemaps, and SQLite snapshots stay locally on your NAS.

@@ -3,19 +3,39 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
   <title>cpan.zip — Synology Package Repository</title>
   <style>
     :root {
+      color-scheme: dark;
       --bg: #141415;
       --surface: #19191b;
       --raised: #232325;
+      --hover: #2c2c2f;
       --border: rgba(237, 237, 237, 0.08);
       --border-strong: rgba(237, 237, 237, 0.16);
       --text: #ededed;
       --text-secondary: #a1a1a6;
       --text-muted: #85858b;
-      --accent: #2589ff;
+      --accent: #74c69d;
+      --accent-subtle: rgba(116, 198, 157, 0.14);
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --bg: #fafafa;
+        --surface: #ffffff;
+        --raised: #f4f4f5;
+        --hover: #eaeaec;
+        --border: rgba(23, 23, 23, 0.08);
+        --border-strong: rgba(23, 23, 23, 0.16);
+        --text: #171717;
+        --text-secondary: #525252;
+        --text-muted: #737373;
+        --accent: #2d6a4f;
+        --accent-subtle: rgba(45, 106, 79, 0.11);
+      }
     }
     *, *::before, *::after { box-sizing: border-box; }
     body {
@@ -30,7 +50,7 @@
       justify-content: center;
       -webkit-font-smoothing: antialiased;
     }
-    .container {
+    main {
       max-width: 720px;
       width: 100%;
     }
@@ -76,7 +96,10 @@
     .version-meta {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 12px;
-      color: var(--text-muted);
+      color: var(--accent);
+      background: var(--accent-subtle);
+      padding: 2px 8px;
+      border-radius: 4px;
     }
     .steps {
       margin: 0;
@@ -116,7 +139,11 @@
     }
     .spk-link:hover {
       border-color: var(--border-strong);
-      background: #2c2c2f;
+      background: var(--hover);
+    }
+    .spk-link:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
     .spk-label {
       display: flex;
@@ -138,40 +165,40 @@
   </style>
 </head>
 <body>
-  <div class="container">
+  <main>
     <h1>cpan.zip</h1>
     <p class="subtitle">Synology DSM 7 package repository and direct SPK downloads for SynDirStat.</p>
 
     <div class="card">
       <div class="card-header">
         <h2 class="card-title">
-          <img src="packages/syndirstat/icon_256.png" alt="SynDirStat icon">
+          <img src="packages/syndirstat/icon_256.png" alt="">
           <span>SynDirStat</span>
         </h2>
-        <span class="version-meta">v1.0.0-0001</span>
+        <span class="version-meta">v1.1.0-0001</span>
       </div>
       <p style="margin: 0; color: var(--text-secondary);">
-        Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.
+        Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication and Btrfs subvolume boundary awareness, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.
       </p>
 
       <div class="spk-links">
-        <a class="spk-link" href="packages/syndirstat/syn-dirstat-all-1.0.0.spk">
+        <a class="spk-link" href="packages/syndirstat/syn-dirstat-all-1.1.0.spk">
           <span class="spk-label">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
             <span><strong>Universal (noarch)</strong> — Recommended for DSM 7 models (x86_64 and ARM64)</span>
           </span>
-          <span class="spk-meta">8.8 MB · SPK</span>
+          <span class="spk-meta">8.9 MB · SPK</span>
         </a>
-        <a class="spk-link" href="packages/syndirstat/syn-dirstat-x86_64-1.0.0.spk">
+        <a class="spk-link" href="packages/syndirstat/syn-dirstat-x86_64-1.1.0.spk">
           <span class="spk-label">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
             <span><strong>x86_64</strong> — Intel and AMD 64-bit NAS models</span>
           </span>
           <span class="spk-meta">4.7 MB · SPK</span>
         </a>
-        <a class="spk-link" href="packages/syndirstat/syn-dirstat-arm64-1.0.0.spk">
+        <a class="spk-link" href="packages/syndirstat/syn-dirstat-arm64-1.1.0.spk">
           <span class="spk-label">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent); flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
             <span><strong>ARM64</strong> — Realtek RTD1296, RTD1619b, and ARM 64-bit models</span>
           </span>
           <span class="spk-meta">4.3 MB · SPK</span>
@@ -195,6 +222,6 @@
         <li>Click <strong>OK</strong>, then browse the <strong>Community</strong> tab.</li>
       </ol>
     </div>
-  </div>
+  </main>
 </body>
 </html>

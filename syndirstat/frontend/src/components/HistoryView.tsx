@@ -174,6 +174,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const createdFiles = comparison?.created_files || [];
   const deletedFiles = comparison?.deleted_files || [];
   const modifiedFiles = comparison?.modified_files || [];
+  // Exact totals come from the server; lists are capped to the largest changes.
+  const counts = {
+    growing: comparison?.growing_count ?? growingDirs.length,
+    shrinking: comparison?.shrinking_count ?? shrinkingDirs.length,
+    created: comparison?.created_count ?? createdFiles.length,
+    deleted: comparison?.deleted_count ?? deletedFiles.length,
+    modified: comparison?.modified_count ?? modifiedFiles.length,
+  };
+  const activeList =
+    diffTab === 'growing' ? growingDirs : diffTab === 'shrinking' ? shrinkingDirs
+      : diffTab === 'created' ? createdFiles : diffTab === 'deleted' ? deletedFiles : modifiedFiles;
+  const activeCount = counts[diffTab];
 
   // SVG Trend Chart Geometry
   const renderTrendChart = () => {
@@ -365,11 +377,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <table className="dsm-table">
               <thead>
                 <tr>
-                  <th>Path</th>
-                  <th style={{ width: '160px' }}>Cadence</th>
-                  <th style={{ width: '150px' }}>Next run</th>
-                  <th style={{ width: '130px' }}>Status</th>
-                  <th style={{ width: '190px' }}>Actions</th>
+                  <th scope="col">Path</th>
+                  <th scope="col" style={{ width: '160px' }}>Cadence</th>
+                  <th scope="col" style={{ width: '150px' }}>Next run</th>
+                  <th scope="col" style={{ width: '130px' }}>Status</th>
+                  <th scope="col" style={{ width: '190px' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -510,49 +522,55 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             </div>
             <div className="diff-stat-item">
               <span>Created files</span>
-              <strong className="text-accent">{createdFiles.length.toLocaleString()}</strong>
+              <strong className="text-accent">{counts.created.toLocaleString()}</strong>
             </div>
             <div className="diff-stat-item">
               <span>Deleted files</span>
-              <strong className="text-warn">{deletedFiles.length.toLocaleString()}</strong>
+              <strong className="text-warn">{counts.deleted.toLocaleString()}</strong>
             </div>
             <div className="diff-stat-item">
               <span>Modified files</span>
-              <strong>{modifiedFiles.length.toLocaleString()}</strong>
+              <strong>{counts.modified.toLocaleString()}</strong>
             </div>
           </div>
 
           <div className="sub-tabs" role="tablist">
             <button type="button" className={`tab-btn ${diffTab === 'growing' ? 'active' : ''}`} onClick={() => setDiffTab('growing')}>
-              Growing dirs ({growingDirs.length})
+              Growing dirs ({counts.growing.toLocaleString()})
             </button>
             <button type="button" className={`tab-btn ${diffTab === 'shrinking' ? 'active' : ''}`} onClick={() => setDiffTab('shrinking')}>
-              Shrinking dirs ({shrinkingDirs.length})
+              Shrinking dirs ({counts.shrinking.toLocaleString()})
             </button>
             <button type="button" className={`tab-btn ${diffTab === 'created' ? 'active' : ''}`} onClick={() => setDiffTab('created')}>
-              Created files ({createdFiles.length})
+              Created files ({counts.created.toLocaleString()})
             </button>
             <button type="button" className={`tab-btn ${diffTab === 'deleted' ? 'active' : ''}`} onClick={() => setDiffTab('deleted')}>
-              Deleted files ({deletedFiles.length})
+              Deleted files ({counts.deleted.toLocaleString()})
             </button>
             <button type="button" className={`tab-btn ${diffTab === 'modified' ? 'active' : ''}`} onClick={() => setDiffTab('modified')}>
-              Modified files ({modifiedFiles.length})
+              Modified files ({counts.modified.toLocaleString()})
             </button>
           </div>
+
+          {activeCount > activeList.length && (
+            <p className="text-muted" style={{ fontSize: '12px', marginBottom: '8px' }}>
+              Showing the {activeList.length.toLocaleString()} largest of {activeCount.toLocaleString()} changes
+            </p>
+          )}
 
           {(diffTab === 'growing' || diffTab === 'shrinking') && (
             <div className="table-scroll-wrapper" style={{ maxHeight: '320px' }}>
               <table className="dsm-table">
                 <thead>
                   <tr>
-                    <th>Directory path</th>
-                    <th style={{ width: '120px' }} className="num">Base size</th>
-                    <th style={{ width: '120px' }} className="num">Target size</th>
-                    <th style={{ width: '120px' }} className="num">Delta</th>
+                    <th scope="col">Directory path</th>
+                    <th scope="col" style={{ width: '120px' }} className="num">Base size</th>
+                    <th scope="col" style={{ width: '120px' }} className="num">Target size</th>
+                    <th scope="col" style={{ width: '120px' }} className="num">Delta</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {(diffTab === 'growing' ? growingDirs : shrinkingDirs).slice(0, 100).map((d) => (
+                  {(diffTab === 'growing' ? growingDirs : shrinkingDirs).map((d) => (
                     <tr key={d.path}>
                       <td className="mono">{d.path}</td>
                       <td className="num tabular">{formatBytes(d.old_size)}</td>
@@ -578,12 +596,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               <table className="dsm-table">
                 <thead>
                   <tr>
-                    <th>File name</th>
-                    <th>Path</th>
-                    <th style={{ width: '96px' }}>Type</th>
-                    <th style={{ width: '112px' }} className="num">Old size</th>
-                    <th style={{ width: '112px' }} className="num">New size</th>
-                    <th style={{ width: '112px' }} className="num">Delta</th>
+                    <th scope="col">File name</th>
+                    <th scope="col">Path</th>
+                    <th scope="col" style={{ width: '96px' }}>Type</th>
+                    <th scope="col" style={{ width: '112px' }} className="num">Old size</th>
+                    <th scope="col" style={{ width: '112px' }} className="num">New size</th>
+                    <th scope="col" style={{ width: '112px' }} className="num">Delta</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -593,7 +611,6 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                       ? deletedFiles
                       : modifiedFiles
                   )
-                    .slice(0, 150)
                     .map((f) => (
                       <tr key={f.path}>
                         <td>{f.name}</td>
@@ -636,13 +653,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <table className="dsm-table">
               <thead>
                 <tr>
-                  <th>Captured</th>
-                  <th>Root path</th>
-                  <th style={{ width: '104px' }} className="num">Logical</th>
-                  <th style={{ width: '104px' }} className="num">Allocated</th>
-                  <th style={{ width: '88px' }} className="num">Files</th>
-                  <th style={{ width: '80px' }} className="num">Duration</th>
-                  <th style={{ width: '180px' }}>Actions</th>
+                  <th scope="col">Captured</th>
+                  <th scope="col">Root path</th>
+                  <th scope="col" style={{ width: '104px' }} className="num">Logical</th>
+                  <th scope="col" style={{ width: '104px' }} className="num">Allocated</th>
+                  <th scope="col" style={{ width: '88px' }} className="num">Files</th>
+                  <th scope="col" style={{ width: '80px' }} className="num">Duration</th>
+                  <th scope="col" style={{ width: '180px' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>

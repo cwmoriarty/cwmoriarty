@@ -19,6 +19,8 @@ interface OverviewProps {
   onNavigateTab: (tab: ViewTab) => void;
   onInspectExtension: (ext: string) => void;
   onInspectDirectoriesFilter: (filter: string) => void;
+  onScanPath: (path: string) => void;
+  scanActive: boolean;
 }
 
 export const Overview: React.FC<OverviewProps> = ({
@@ -28,6 +30,8 @@ export const Overview: React.FC<OverviewProps> = ({
   onNavigateTab,
   onInspectExtension,
   onInspectDirectoriesFilter,
+  onScanPath,
+  scanActive,
 }) => {
   const [showAccessDetails, setShowAccessDetails] = useState(false);
 
@@ -98,7 +102,7 @@ export const Overview: React.FC<OverviewProps> = ({
           <div className="metric-val text-positive">
             {currentVol ? formatBytes(currentVol.free_bytes) : '—'}
           </div>
-          <div className="metric-sub">Free to unprivileged users</div>
+          <div className="metric-sub">Free for new data</div>
         </div>
 
         <div className="metric-card">
@@ -213,9 +217,38 @@ export const Overview: React.FC<OverviewProps> = ({
               </div>
             </>
           ) : (
-            <p className="text-secondary">
-              No scan loaded yet. Choose a volume or folder path in the toolbar and click Scan.
-            </p>
+            <div className="quick-start">
+              <p className="text-secondary">
+                Pick a volume or shared folder to map. Scans are read-only and run in the background.
+              </p>
+              <div className="quick-start-list">
+                {volumes.flatMap((v) => [
+                  { key: v.mount_path, label: v.name, path: v.mount_path, used: v.used_bytes, isVolume: true },
+                  ...(v.shares || [])
+                    .filter((sh) => !sh.is_recycle)
+                    .slice(0, 8)
+                    .map((sh) => ({ key: sh.path, label: sh.name, path: sh.path, used: 0, isVolume: false })),
+                ]).map((item) => (
+                  <div key={item.key} className={`quick-start-row ${item.isVolume ? '' : 'is-share'}`}>
+                    <div className="quick-start-label">
+                      <span>{item.label}</span>
+                      <span className="mono text-muted">{item.path}</span>
+                    </div>
+                    {item.isVolume && item.used > 0 && (
+                      <span className="tabular text-muted">{formatBytes(item.used)} used</span>
+                    )}
+                    <button
+                      type="button"
+                      className={`dsm-btn dsm-btn-sm ${item.isVolume ? 'dsm-btn-primary' : ''}`}
+                      disabled={scanActive}
+                      onClick={() => onScanPath(item.path)}
+                    >
+                      Scan
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
 

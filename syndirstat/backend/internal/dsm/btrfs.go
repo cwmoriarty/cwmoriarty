@@ -63,12 +63,8 @@ func InspectBtrfs(targetPath string, volInfo *models.VolumeInfo, scannedAllocate
 
 	// If scanning at an actual mount root, compute gap between OS-reported used bytes
 	// and scanned physical allocation (captures Btrfs snapshots, metadata, or restricted folders).
-	if volInfo != nil && volInfo.UsedBytes > 0 {
-		isMountRoot := info.MountPoint == cleanTarget ||
-			cleanTarget == "/" ||
-			cleanTarget == "/System/Volumes/Data" ||
-			(strings.HasPrefix(cleanTarget, "/volume") && !strings.Contains(strings.TrimPrefix(cleanTarget, "/"), "/"))
-		if isMountRoot && int64(volInfo.UsedBytes) > scannedAllocated {
+	if volInfo != nil && volInfo.UsedBytes > 0 && IsMountRoot(cleanTarget) {
+		if int64(volInfo.UsedBytes) > scannedAllocated {
 			info.UnaccountedGap = int64(volInfo.UsedBytes) - scannedAllocated
 		}
 	}

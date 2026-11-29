@@ -6,10 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -309,11 +307,9 @@ func (d *Database) SaveSettings(s models.AppSettings) error {
 	return err
 }
 
-// SaveSnapshot compresses and saves a full scan snapshot
+// SaveSnapshot compresses and saves a full scan snapshot. The tree is streamed straight
+// into gzip (no intermediate JSON copy) before the write lock is taken.
 func (d *Database) SaveSnapshot(s *models.ScanSnapshot) (string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
 	if s.ID == "" {
 		s.ID = uuid.New().String()
 	}
@@ -321,16 +317,10 @@ func (d *Database) SaveSnapshot(s *models.ScanSnapshot) (string, error) {
 		s.CreatedAt = time.Now()
 	}
 
-	// Compress tree JSON to minimize disk footprint on the NAS
-	treeBytes, err := json.Marshal(s.Root)
-	if err != nil {
-		return "", fmt.Errorf("failed marshaling tree: %w", err)
-	}
-
 	var buf bytes.Buffer
 	gw := gzip.NewWriter(&buf)
-	if _, err := gw.Write(treeBytes); err != nil {
-		return "", fmt.Errorf("failed compressing tree: %w", err)
+	if err := json.NewEncoder(gw).Encode(s.Root); err != nil {
+		return "", fmt.Errorf("failed encoding tree: %w", err)
 	}
 	if err := gw.Close(); err != nil {
 		return "", fmt.Errorf("failed closing gzip writer: %w", err)
@@ -358,7 +348,9 @@ func (d *Database) SaveSnapshot(s *models.ScanSnapshot) (string, error) {
 		total_files, total_dirs, duration_secs, extensions_json, volume_info_json, meta_json, tree_gzip
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`
-	_, err = d.db.Exec(
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, err := d.db.Exec(
 		query,
 		s.ID,
 		s.CreatedAt.UTC().Format(time.RFC3339),
@@ -422,11 +414,67 @@ func (d *Database) ListSnapshots(limit int) ([]models.SnapshotSummary, error) {
 	return summaries, nil
 }
 
-// GetSnapshot retrieves and decompresses a full snapshot by ID
-func (d *Database) GetSnapshot(id string) (*models.ScanSnapshot, error) {
+// LatestSnapshotForRoot returns the newest snapshot summary for an exact root path, or nil.
+func (d *Database) LatestSnapshotForRoot(rootPath string) (*models.SnapshotSummary, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
+	var s models.SnapshotSummary
+	var createdAtStr string
+	err := d.db.QueryRow(`
+		SELECT id, created_at, volume_path, root_path, total_bytes, total_allocated, total_files, total_dirs, duration_secs
+		FROM snapshots WHERE root_path = ? ORDER BY created_at DESC LIMIT 1
+	`, rootPath).Scan(
+		&s.ID, &createdAtStr, &s.VolumePath, &s.RootPath,
+		&s.TotalBytes, &s.TotalAllocated, &s.TotalFiles, &s.TotalDirs, &s.DurationSecs,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.CreatedAt, _ = time.Parse(time.RFC3339, createdAtStr)
+	return &s, nil
+}
+
+// GetKV reads a raw value from the settings key/value table.
+func (d *Database) GetKV(key string) (string, bool, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var v string
+	err := d.db.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&v)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return v, true, nil
+}
+
+// SetKV upserts a raw value in the settings key/value table.
+func (d *Database) SetKV(key, value string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, err := d.db.Exec(
+		"INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+		key, value,
+	)
+	return err
+}
+
+// DeleteKV removes a key from the settings key/value table.
+func (d *Database) DeleteKV(key string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, err := d.db.Exec("DELETE FROM settings WHERE key = ?", key)
+	return err
+}
+
+// GetSnapshot retrieves and decompresses a full snapshot by ID. Only the row read holds
+// the lock; the (potentially large) tree decode streams afterwards.
+func (d *Database) GetSnapshot(id string) (*models.ScanSnapshot, error) {
 	query := `
 	SELECT id, created_at, volume_path, root_path, total_bytes, total_allocated,
 	       total_files, total_dirs, duration_secs, COALESCE(extensions_json, ''),
@@ -434,17 +482,19 @@ func (d *Database) GetSnapshot(id string) (*models.ScanSnapshot, error) {
 	FROM snapshots
 	WHERE id = ?;
 	`
-	row := d.db.QueryRow(query, id)
 
 	var s models.ScanSnapshot
 	var createdAtStr, extsJSON, volJSON, metaJSON string
 	var gzipData []byte
 
-	if err := row.Scan(
+	d.mu.RLock()
+	err := d.db.QueryRow(query, id).Scan(
 		&s.ID, &createdAtStr, &s.VolumePath, &s.RootPath,
 		&s.TotalBytes, &s.TotalAllocated, &s.TotalFiles, &s.TotalDirs,
 		&s.DurationSecs, &extsJSON, &volJSON, &metaJSON, &gzipData,
-	); err != nil {
+	)
+	d.mu.RUnlock()
+	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("snapshot not found: %s", id)
 		}
@@ -473,21 +523,16 @@ func (d *Database) GetSnapshot(id string) (*models.ScanSnapshot, error) {
 		}
 	}
 
-	// Decompress tree
+	// Decompress and stream-decode the tree
 	gr, err := gzip.NewReader(bytes.NewReader(gzipData))
 	if err != nil {
 		return nil, fmt.Errorf("failed initializing gzip reader: %w", err)
 	}
 	defer gr.Close()
 
-	rawTree, err := io.ReadAll(gr)
-	if err != nil {
-		return nil, fmt.Errorf("failed reading decompressed tree: %w", err)
-	}
-
 	var rootNode models.FileNode
-	if err := json.Unmarshal(rawTree, &rootNode); err != nil {
-		return nil, fmt.Errorf("failed unmarshaling tree node: %w", err)
+	if err := json.NewDecoder(gr).Decode(&rootNode); err != nil {
+		return nil, fmt.Errorf("failed decoding tree: %w", err)
 	}
 	s.Root = &rootNode
 
@@ -537,154 +582,4 @@ func (d *Database) PruneRetention(maxDays int, maxCount int) (int64, error) {
 	}
 
 	return deletedCount, nil
-}
-
-// CompareSnapshots analyzes structural differences between two historical scans
-func (d *Database) CompareSnapshots(baseID, targetID string) (*models.ComparisonResult, error) {
-	base, err := d.GetSnapshot(baseID)
-	if err != nil {
-		return nil, fmt.Errorf("failed loading base snapshot: %w", err)
-	}
-	target, err := d.GetSnapshot(targetID)
-	if err != nil {
-		return nil, fmt.Errorf("failed loading target snapshot: %w", err)
-	}
-
-	// Index files and directories of base snapshot
-	baseFiles := make(map[string]*models.FileNode)
-	baseDirs := make(map[string]*models.FileNode)
-	indexTree(base.Root, baseFiles, baseDirs)
-
-	// Index files and directories of target snapshot
-	targetFiles := make(map[string]*models.FileNode)
-	targetDirs := make(map[string]*models.FileNode)
-	indexTree(target.Root, targetFiles, targetDirs)
-
-	createdFiles := []models.ChangedFile{}
-	deletedFiles := []models.ChangedFile{}
-	modifiedFiles := []models.ChangedFile{}
-
-	// Detect created and modified files
-	for path, targetFile := range targetFiles {
-		baseFile, exists := baseFiles[path]
-		if !exists {
-			createdFiles = append(createdFiles, models.ChangedFile{
-				Path:     path,
-				Name:     targetFile.Name,
-				Ext:      targetFile.Ext,
-				OldSize:  0,
-				NewSize:  targetFile.Size,
-				SizeDiff: targetFile.Size,
-				OldMtime: 0,
-				NewMtime: targetFile.Mtime,
-				Change:   "created",
-			})
-		} else if baseFile.Size != targetFile.Size || baseFile.Mtime != targetFile.Mtime {
-			modifiedFiles = append(modifiedFiles, models.ChangedFile{
-				Path:     path,
-				Name:     targetFile.Name,
-				Ext:      targetFile.Ext,
-				OldSize:  baseFile.Size,
-				NewSize:  targetFile.Size,
-				SizeDiff: targetFile.Size - baseFile.Size,
-				OldMtime: baseFile.Mtime,
-				NewMtime: targetFile.Mtime,
-				Change:   "modified",
-			})
-		}
-	}
-
-	// Detect deleted files
-	for path, baseFile := range baseFiles {
-		if _, exists := targetFiles[path]; !exists {
-			deletedFiles = append(deletedFiles, models.ChangedFile{
-				Path:     path,
-				Name:     baseFile.Name,
-				Ext:      baseFile.Ext,
-				OldSize:  baseFile.Size,
-				NewSize:  0,
-				SizeDiff: -baseFile.Size,
-				OldMtime: baseFile.Mtime,
-				NewMtime: 0,
-				Change:   "deleted",
-			})
-		}
-	}
-
-	// Detect growing and shrinking directories
-	growingDirs := []models.ChangedDirectory{}
-	shrinkingDirs := []models.ChangedDirectory{}
-
-	for path, targetDir := range targetDirs {
-		baseDir, exists := baseDirs[path]
-		if exists {
-			diff := targetDir.Size - baseDir.Size
-			if diff > 0 {
-				growingDirs = append(growingDirs, models.ChangedDirectory{
-					Path:     path,
-					OldSize:  baseDir.Size,
-					NewSize:  targetDir.Size,
-					SizeDiff: diff,
-					OldFiles: baseDir.Files,
-					NewFiles: targetDir.Files,
-				})
-			} else if diff < 0 {
-				shrinkingDirs = append(shrinkingDirs, models.ChangedDirectory{
-					Path:     path,
-					OldSize:  baseDir.Size,
-					NewSize:  targetDir.Size,
-					SizeDiff: diff,
-					OldFiles: baseDir.Files,
-					NewFiles: targetDir.Files,
-				})
-			}
-		}
-	}
-
-	// Sort largest changes first
-	sort.Slice(createdFiles, func(i, j int) bool { return createdFiles[i].SizeDiff > createdFiles[j].SizeDiff })
-	sort.Slice(deletedFiles, func(i, j int) bool { return deletedFiles[i].SizeDiff < deletedFiles[j].SizeDiff })
-	sort.Slice(modifiedFiles, func(i, j int) bool {
-		d1 := abs(modifiedFiles[i].SizeDiff)
-		d2 := abs(modifiedFiles[j].SizeDiff)
-		return d1 > d2
-	})
-	sort.Slice(growingDirs, func(i, j int) bool { return growingDirs[i].SizeDiff > growingDirs[j].SizeDiff })
-	sort.Slice(shrinkingDirs, func(i, j int) bool { return shrinkingDirs[i].SizeDiff < shrinkingDirs[j].SizeDiff })
-
-	return &models.ComparisonResult{
-		BaseSnapshotID:     base.ID,
-		BaseCreatedAt:      base.CreatedAt,
-		TargetSnapshotID:   target.ID,
-		TargetCreatedAt:    target.CreatedAt,
-		Path:               target.RootPath,
-		NetBytesDiff:       target.TotalBytes - base.TotalBytes,
-		NetFilesDiff:       target.TotalFiles - base.TotalFiles,
-		CreatedFiles:       createdFiles,
-		DeletedFiles:       deletedFiles,
-		ModifiedFiles:      modifiedFiles,
-		GrowingDirectories: growingDirs,
-		ShrinkingDirs:      shrinkingDirs,
-	}, nil
-}
-
-func indexTree(node *models.FileNode, files map[string]*models.FileNode, dirs map[string]*models.FileNode) {
-	if node == nil {
-		return
-	}
-	if node.IsDir {
-		dirs[node.Path] = node
-		for _, child := range node.Children {
-			indexTree(child, files, dirs)
-		}
-	} else {
-		files[node.Path] = node
-	}
-}
-
-func abs(v int64) int64 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }

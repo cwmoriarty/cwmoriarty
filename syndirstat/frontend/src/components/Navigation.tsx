@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { ViewTab, VolumeInfo, ScanProgress } from '../types';
-import { findMatchingVolume, formatBytes } from '../api/client';
+import { findMatchingVolume, formatBytes, formatDuration } from '../api/client';
 
 interface NavigationProps {
   currentTab: ViewTab;
@@ -60,9 +60,27 @@ export const Navigation: React.FC<NavigationProps> = ({
     { id: 'settings', label: 'Settings', Icon: Settings },
   ];
 
+  // Progress estimate from the previous scan of this path (or volume usage at a mount root).
+  // Byte rate drives the ETA; it is shown only once it has settled for a few seconds.
+  const estimate = (() => {
+    const total = progress.estimated_bytes || 0;
+    if (!progress.active || total <= 0) return null;
+    const pct = Math.min(99, (progress.scanned_bytes / total) * 100);
+    let eta: string | null = null;
+    if (progress.elapsed_seconds >= 3 && progress.scanned_bytes > 0 && progress.scanned_bytes < total) {
+      const rate = progress.scanned_bytes / progress.elapsed_seconds;
+      eta = formatDuration((total - progress.scanned_bytes) / rate);
+    }
+    return { pct, eta };
+  })();
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && !progress.active && selectedPath.trim()) {
-      onStartScan();
+    if (e.key === 'Enter') {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      if (!progress.active && selectedPath.trim()) {
+        onStartScan();
+      }
     }
   };
 
@@ -177,6 +195,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               key={id}
               type="button"
               className={`tab-btn ${currentTab === id ? 'active' : ''}`}
+              aria-current={currentTab === id ? 'page' : undefined}
               onClick={() => onTabChange(id)}
             >
               <Icon size={16} strokeWidth={1.5} />
@@ -187,18 +206,30 @@ export const Navigation: React.FC<NavigationProps> = ({
       </div>
 
       {progress.active && (
-        <div className="scan-progress-strip" role="status" aria-live="polite">
-          <div className="scan-progress-meta tabular">
-            <span className="live-dot" aria-hidden="true" />
-            <span>Files: <strong>{progress.scanned_files.toLocaleString()}</strong></span>
-            <span>Dirs: <strong>{progress.scanned_dirs.toLocaleString()}</strong></span>
-            <span>Size: <strong>{formatBytes(progress.scanned_bytes)}</strong></span>
-            <span>Rate: <strong>{progress.scan_rate.toLocaleString()}/s</strong></span>
-            <span>Elapsed: <strong>{progress.elapsed_seconds.toFixed(1)}s</strong></span>
+        <div className="scan-progress" role="status" aria-live="polite">
+          <div className="scan-progress-strip">
+            <div className="scan-progress-meta tabular">
+              <span className="live-dot" aria-hidden="true" />
+              {estimate ? (
+                <span>
+                  <strong>{estimate.pct.toFixed(0)}%</strong>
+                  {estimate.eta ? <span className="text-muted"> · about {estimate.eta} left</span> : null}
+                </span>
+              ) : null}
+              <span>Files: <strong>{progress.scanned_files.toLocaleString()}</strong></span>
+              <span>Size: <strong>{formatBytes(progress.scanned_bytes)}</strong></span>
+              <span>Rate: <strong>{progress.scan_rate.toLocaleString()}/s</strong></span>
+              <span>Elapsed: <strong>{formatDuration(progress.elapsed_seconds)}</strong></span>
+            </div>
+            <div className="scan-progress-path" title={progress.current_path}>
+              {progress.current_path}
+            </div>
           </div>
-          <div className="scan-progress-path" title={progress.current_path}>
-            {progress.current_path}
-          </div>
+          {estimate && (
+            <div className="scan-progress-track" aria-hidden="true">
+              <div className="scan-progress-fill" style={{ transform: `scaleX(${estimate.pct / 100})` }} />
+            </div>
+          )}
         </div>
       )}
     </header>

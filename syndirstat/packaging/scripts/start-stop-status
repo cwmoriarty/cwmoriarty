@@ -7,11 +7,27 @@ PID_FILE="${SYNOPKG_PKGVAR}/syndirstat.pid"
 LOG_FILE="${SYNOPKG_PKGVAR}/syndirstat.log"
 BIN="${SYNOPKG_PKGDEST}/bin/syndirstat"
 
+is_pid_syndirstat() {
+    local pid="$1"
+    [ -n "${pid}" ] || return 1
+    kill -0 "${pid}" 2>/dev/null || return 1
+    if [ -r "/proc/${pid}/cmdline" ]; then
+        tr '\000' ' ' <"/proc/${pid}/cmdline" 2>/dev/null | grep -q "syndirstat"
+        return $?
+    fi
+    return 0
+}
+
+daemon_status() {
+    [ -f "${PID_FILE}" ] && is_pid_syndirstat "$(cat "${PID_FILE}" 2>/dev/null)"
+}
+
 start_daemon() {
-    if [ -f "${PID_FILE}" ] && kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
+    if daemon_status; then
         echo "SynDirStat is already running."
         exit 0
     fi
+    rm -f "${PID_FILE}"
 
     mkdir -p "${SYNOPKG_PKGVAR}"
     nohup "${BIN}" --host 0.0.0.0 --port 8742 --data-dir "${SYNOPKG_PKGVAR}" >"${LOG_FILE}" 2>&1 &
@@ -21,21 +37,23 @@ start_daemon() {
 
 stop_daemon() {
     if [ -f "${PID_FILE}" ]; then
-        PID="$(cat "${PID_FILE}")"
-        if kill -0 "${PID}" 2>/dev/null; then
-            kill "${PID}"
-            sleep 1
-            kill -0 "${PID}" 2>/dev/null && kill -9 "${PID}"
+        PID="$(cat "${PID_FILE}" 2>/dev/null)"
+        if is_pid_syndirstat "${PID}"; then
+            kill "${PID}" 2>/dev/null || true
+            i=0
+            while [ $i -lt 5 ] && is_pid_syndirstat "${PID}"; do
+                sleep 1
+                i=$((i + 1))
+            done
+            if is_pid_syndirstat "${PID}"; then
+                kill -9 "${PID}" 2>/dev/null || true
+            fi
         fi
         rm -f "${PID_FILE}"
         echo "SynDirStat stopped."
     else
         echo "SynDirStat is not running."
     fi
-}
-
-daemon_status() {
-    [ -f "${PID_FILE}" ] && kill -0 "$(cat "${PID_FILE}")" 2>/dev/null
 }
 
 case "$1" in

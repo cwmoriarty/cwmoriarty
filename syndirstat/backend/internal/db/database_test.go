@@ -39,14 +39,13 @@ func TestDatabaseSnapshotAndDiff(t *testing.T) {
 		},
 		Root: &models.FileNode{
 			Name:  "media",
-			Path:  "/volume1/media",
 			IsDir: true,
 			Size:  1000,
 			Files: 2,
 			Dirs:  0,
 			Children: []*models.FileNode{
-				{Name: "file1.txt", Path: "/volume1/media/file1.txt", Size: 400, Mtime: 100},
-				{Name: "file2.txt", Path: "/volume1/media/file2.txt", Size: 600, Mtime: 100},
+				{Name: "file1.txt", Size: 400, Mtime: 100},
+				{Name: "file2.txt", Size: 600, Mtime: 100},
 			},
 		},
 		Extensions: []models.ExtensionStat{
@@ -78,14 +77,13 @@ func TestDatabaseSnapshotAndDiff(t *testing.T) {
 		DurationSecs:   0.6,
 		Root: &models.FileNode{
 			Name:  "media",
-			Path:  "/volume1/media",
 			IsDir: true,
 			Size:  1500,
 			Files: 2,
 			Dirs:  0,
 			Children: []*models.FileNode{
-				{Name: "file2.txt", Path: "/volume1/media/file2.txt", Size: 700, Mtime: 200},
-				{Name: "file3.txt", Path: "/volume1/media/file3.txt", Size: 800, Mtime: 200},
+				{Name: "file2.txt", Size: 700, Mtime: 200},
+				{Name: "file3.txt", Size: 800, Mtime: 200},
 			},
 		},
 		Extensions: []models.ExtensionStat{
@@ -161,7 +159,7 @@ func TestDatabasePruningAndSettings(t *testing.T) {
 			CreatedAt:  time.Now().Add(time.Duration(-i*10) * time.Minute),
 			VolumePath: "/volume1",
 			RootPath:   filepath.Join("/volume1", "test"),
-			Root:       &models.FileNode{Name: "test", Path: "/volume1/test", IsDir: true},
+			Root:       &models.FileNode{Name: "test", IsDir: true},
 		}
 		_, _ = database.SaveSnapshot(snap)
 	}

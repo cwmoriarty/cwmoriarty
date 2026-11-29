@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"syndirstat/internal/dsm"
 	"syndirstat/internal/models"
 )
 
@@ -40,6 +41,7 @@ type Scanner struct {
 	elapsed      float64
 	lastError    string
 	latestResult *models.ScanSnapshot
+	estimated    int64
 
 	listeners   map[chan models.ScanProgress]struct{}
 	listenersMu sync.Mutex
@@ -80,6 +82,7 @@ func (s *Scanner) GetStatus() models.ScanProgress {
 	elapsedVal := s.elapsed
 	lastErr := s.lastError
 	latest := s.latestResult
+	estimated := s.estimated
 	s.mu.RUnlock()
 
 	var elapsed float64
@@ -112,6 +115,7 @@ func (s *Scanner) GetStatus() models.ScanProgress {
 		Error:          lastErr,
 		HasResult:      latest != nil,
 		SnapshotID:     snapID,
+		EstimatedBytes: estimated,
 	}
 }
 
@@ -162,6 +166,25 @@ func (s *Scanner) SetLatestResult(snap *models.ScanSnapshot) {
 	s.broadcast(s.GetStatus())
 }
 
+// CacheLatestResult stores a snapshot loaded from the database (after a restart) without
+// notifying listeners, and only if no newer in-memory result exists.
+func (s *Scanner) CacheLatestResult(snap *models.ScanSnapshot) {
+	s.mu.Lock()
+	if s.latestResult == nil {
+		s.latestResult = snap
+	}
+	s.mu.Unlock()
+}
+
+// ForgetLatestIfID drops the in-memory result when its snapshot is deleted from history.
+func (s *Scanner) ForgetLatestIfID(id string) {
+	s.mu.Lock()
+	if s.latestResult != nil && s.latestResult.ID == id {
+		s.latestResult = nil
+	}
+	s.mu.Unlock()
+}
+
 // ScanPath executes a scan with default options (skip snapshots, stay on same filesystem).
 func (s *Scanner) ScanPath(rootPath string) (*models.ScanSnapshot, error) {
 	return s.ScanPathWithOptions(rootPath, models.ScanOptions{
@@ -207,6 +230,7 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 	s.startTime = time.Now()
 	s.elapsed = 0
 	s.lastError = ""
+	s.estimated = opts.EstimatedBytes
 	s.mu.Unlock()
 
 	// Broadcast progress at 10Hz during scan without blocking directory traversal
@@ -242,9 +266,9 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 	}
 
 	rootDev, hasRootDev := getDeviceID(fi)
+	mountPoints, haveMounts := dsm.MountPoints()
 	rootNode := &models.FileNode{
 		Name:  fi.Name(),
-		Path:  absPath,
 		IsDir: true,
 		Mtime: fi.ModTime().Unix(),
 	}
@@ -264,24 +288,29 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 	var wg sync.WaitGroup
 	var cancelled atomic.Bool
 
-	var processDir func(node *models.FileNode)
-	processDir = func(node *models.FileNode) {
+	type pendingDir struct {
+		node *models.FileNode
+		path string
+	}
+
+	var processDir func(node *models.FileNode, dirPath string)
+	processDir = func(node *models.FileNode, dirPath string) {
 		if ctx.Err() != nil {
 			cancelled.Store(true)
 			return
 		}
 
-		s.currentPath.Store(node.Path)
+		s.currentPath.Store(dirPath)
 		atomic.AddInt64(&s.scannedDirs, 1)
 
-		entries, err := os.ReadDir(node.Path)
+		entries, err := os.ReadDir(dirPath)
 		if err != nil {
 			node.Error = err.Error()
 			return
 		}
 
 		children := make([]*models.FileNode, 0, len(entries))
-		var pendingDirs []*models.FileNode
+		var pendingDirs []pendingDir
 
 		for _, entry := range entries {
 			if ctx.Err() != nil {
@@ -300,9 +329,8 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 				continue
 			}
 
-			entryPath := filepath.Join(node.Path, name)
-
 			if entry.IsDir() {
+				entryPath := models.JoinPath(dirPath, name)
 				if isVirtualSystemDir(entryPath) {
 					continue
 				}
@@ -317,22 +345,29 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 				if info.Mode()&os.ModeSymlink != 0 {
 					continue
 				}
-				if opts.OneFilesystem && hasRootDev {
-					if dev, ok := getDeviceID(info); ok && dev != rootDev {
-						continue
+				if opts.OneFilesystem {
+					if haveMounts {
+						// Skip only real mount points; Btrfs subvolumes (Synology shared
+						// folders) have distinct st_dev values but are the same filesystem.
+						if _, isMount := mountPoints[entryPath]; isMount {
+							continue
+						}
+					} else if hasRootDev {
+						if dev, ok := getDeviceID(info); ok && dev != rootDev {
+							continue
+						}
 					}
 				}
 
 				childDir := &models.FileNode{
 					Name:       name,
-					Path:       entryPath,
 					IsDir:      true,
 					Mtime:      info.ModTime().Unix(),
 					IsRecycle:  name == "#recycle",
 					IsSynoMeta: name == "@eaDir" || name == "@syno_ea",
 				}
 				children = append(children, childDir)
-				pendingDirs = append(pendingDirs, childDir)
+				pendingDirs = append(pendingDirs, pendingDir{node: childDir, path: entryPath})
 				continue
 			}
 
@@ -352,18 +387,16 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 				allocatedSize = logicalSize
 			}
 
-			ext := extractExtension(name)
 			atomic.AddInt64(&s.scannedFiles, 1)
 			atomic.AddInt64(&s.scannedBytes, logicalSize)
 
 			children = append(children, &models.FileNode{
 				Name:      name,
-				Path:      entryPath,
 				IsDir:     false,
 				Size:      logicalSize,
 				Allocated: allocatedSize,
 				Mtime:     info.ModTime().Unix(),
-				Ext:       ext,
+				Ext:       extractExtension(name),
 			})
 		}
 
@@ -379,20 +412,20 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 			select {
 			case sem <- struct{}{}:
 				wg.Add(1)
-				go func(d *models.FileNode) {
+				go func(d pendingDir) {
 					defer func() {
 						<-sem
 						wg.Done()
 					}()
-					processDir(d)
+					processDir(d.node, d.path)
 				}(sub)
 			default:
-				processDir(sub)
+				processDir(sub.node, sub.path)
 			}
 		}
 	}
 
-	processDir(rootNode)
+	processDir(rootNode, absPath)
 	wg.Wait()
 
 	if cancelled.Load() || ctx.Err() != nil {
@@ -400,12 +433,12 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 		return nil, ErrScanCancelled
 	}
 
-	s.currentPath.Store("Aggregating & saving snapshot...")
+	s.currentPath.Store("Saving snapshot")
 
 	// Single sequential bottom-up aggregation & sorting pass (zero lock contention)
 	extStats := make(map[string]*models.ExtensionStat)
 	agg := &aggSummary{accessErrors: []models.AccessError{}}
-	aggregateAndSort(rootNode, extStats, agg, false, false)
+	aggregateAndSort(rootNode, absPath, extStats, agg, false, false)
 
 	sortedExts := make([]models.ExtensionStat, 0, len(extStats))
 	for _, st := range extStats {
@@ -463,6 +496,7 @@ const maxAccessErrors = 100
 // tracks Synology #recycle/@eaDir/access errors, and populates extStats without locks.
 func aggregateAndSort(
 	node *models.FileNode,
+	nodePath string,
 	extStats map[string]*models.ExtensionStat,
 	agg *aggSummary,
 	inRecycle bool,
@@ -476,7 +510,7 @@ func aggregateAndSort(
 		agg.inaccessibleDirs++
 		if len(agg.accessErrors) < maxAccessErrors {
 			agg.accessErrors = append(agg.accessErrors, models.AccessError{
-				Path:  node.Path,
+				Path:  nodePath,
 				Error: node.Error,
 			})
 		}
@@ -492,7 +526,7 @@ func aggregateAndSort(
 
 	for _, child := range node.Children {
 		if child.IsDir {
-			aggregateAndSort(child, extStats, agg, thisRecycle, thisSynoMeta)
+			aggregateAndSort(child, models.JoinPath(nodePath, child.Name), extStats, agg, thisRecycle, thisSynoMeta)
 			dirLogical += child.Size
 			dirAllocated += child.Allocated
 			dirFiles += child.Files

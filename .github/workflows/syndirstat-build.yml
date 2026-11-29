@@ -46,7 +46,6 @@ jobs:
         run: |
           chmod +x syndirstat/scripts/*.sh
           chmod +x syndirstat/packaging/scripts/*
-          chmod +x syndirstat/packaging/ui/index.cgi
           ./syndirstat/scripts/build.sh
           ./syndirstat/scripts/package.sh
           ./syndirstat/scripts/update-repo.sh

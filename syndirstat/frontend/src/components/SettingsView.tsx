@@ -2,13 +2,23 @@ import React, { useState } from 'react';
 import { Check, Copy, Moon, Sun, Trash2 } from 'lucide-react';
 import { AppSettings } from '../types';
 import { pruneHistory } from '../api/client';
+import { AccessPanel } from './AccessPanel';
 
 interface SettingsViewProps {
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  authEnabled: boolean;
+  onAuthChanged: (enabled: boolean) => void;
+  onSignedOut: () => void;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onUpdateSettings }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  onUpdateSettings,
+  authEnabled,
+  onAuthChanged,
+  onSignedOut,
+}) => {
   const [pruneResult, setPruneResult] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -42,6 +52,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onUpdateSe
               </div>
               <select
                 className="dsm-select"
+                aria-label="Treemap shading"
                 value={settings.treemap_shading}
                 onChange={(e) => onUpdateSettings({ treemap_shading: e.target.value as 'cushion' | 'flat' })}
               >
@@ -57,6 +68,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onUpdateSe
               </div>
               <select
                 className="dsm-select"
+                aria-label="Color scheme"
                 value={settings.treemap_color_by}
                 onChange={(e) =>
                   onUpdateSettings({ treemap_color_by: e.target.value as 'extension' | 'folder' | 'depth' })
@@ -75,6 +87,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onUpdateSe
               </div>
               <select
                 className="dsm-select"
+                aria-label="Minimum tile area"
                 value={settings.min_rect_size}
                 onChange={(e) => onUpdateSettings({ min_rect_size: Number(e.target.value) })}
               >
@@ -144,6 +157,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onUpdateSe
               </div>
               <select
                 className="dsm-select"
+                aria-label="Maximum snapshots kept"
                 value={settings.max_snapshots}
                 onChange={(e) => onUpdateSettings({ max_snapshots: Number(e.target.value) })}
               >
@@ -162,6 +176,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onUpdateSe
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <select
                   className="dsm-select"
+                  aria-label="Retention window"
                   value={settings.retention_days}
                   onChange={(e) => onUpdateSettings({ retention_days: Number(e.target.value) })}
                 >
@@ -184,6 +199,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ settings, onUpdateSe
             )}
           </div>
         </div>
+
+        <AccessPanel enabled={authEnabled} onChanged={onAuthChanged} onSignedOut={onSignedOut} />
 
         <div className="panel-box">
           <h3>Package Center source</h3>
