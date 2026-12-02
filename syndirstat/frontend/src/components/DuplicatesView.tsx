@@ -124,8 +124,8 @@ export const DuplicatesView: React.FC<DuplicatesViewProps> = ({ snapshotId, root
           <div className="panel-box">
             <h3>Find duplicate files</h3>
             <p className="text-secondary" style={{ maxWidth: '640px' }}>
-              Groups files under <span className="mono">{rootPath}</span> by exact byte size, skips hardlinks sharing the
-              same disk inode, and verifies collisions with SHA-256. No files are modified or deleted.
+              Finds identical files under <span className="mono">{rootPath}</span> by size and SHA-256 hash. Hardlinks
+              are skipped and no files are changed.
             </p>
           </div>
         )}

@@ -430,7 +430,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <h3 style={{ margin: 0 }}>Scheduled scans</h3>
         </div>
         <p className="text-secondary" style={{ marginBottom: '12px' }}>
-          Automate recurring snapshots to build continuous storage growth history without manual scans.
+          Automate snapshots to build storage history.
         </p>
 
         <form className="schedule-form" onSubmit={handleAddSchedule}>
@@ -551,7 +551,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       <div className="panel-box">
         <h3>Compare snapshots</h3>
         <p className="text-secondary" style={{ marginBottom: '12px' }}>
-          Select an older baseline and a newer target snapshot to inspect directory growth and file changes.
+          Pick two snapshots to see what grew or changed.
         </p>
 
         <div className="compare-controls">

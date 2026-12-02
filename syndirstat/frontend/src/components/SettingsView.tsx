@@ -260,8 +260,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="panel-box">
             <h3>Excluded paths & patterns</h3>
             <p className="text-secondary" style={{ fontSize: '12px', marginBottom: '12px' }}>
-              Skip noisy cache or bundle folders during scans. Enter a folder name, glob (<code>*.sparsebundle</code>),
-              or absolute path (<code>/volume1/Plex/Cache</code>).
+              Skip folders during scans. Enter a name, glob (<code>*.sparsebundle</code>), or path (<code>/volume1/Plex/Cache</code>).
             </p>
 
             <form
@@ -328,7 +327,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h3 style={{ margin: 0 }}>Threshold alerts</h3>
             </div>
             <p className="text-secondary" style={{ fontSize: '12px', marginBottom: '12px' }}>
-              Send a webhook notification (Slack, Discord, ntfy, or generic JSON) when a scheduled scan crosses a threshold.
+              Post to a webhook (Slack, Discord, ntfy, or JSON) when a scheduled scan crosses a limit.
             </p>
 
             <form onSubmit={handleSaveAlerts}>
