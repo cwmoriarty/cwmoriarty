@@ -550,9 +550,6 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
       <div className="panel-box">
         <h3>Compare snapshots</h3>
-        <p className="text-secondary" style={{ marginBottom: '12px' }}>
-          Pick two snapshots to see what grew or changed.
-        </p>
 
         <div className="compare-controls">
           <div className="control-col">

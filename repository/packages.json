@@ -8,8 +8,8 @@
       "desc": "Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication and Btrfs subvolume boundary awareness, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.",
       "link": "https://cpan.zip/packages/syndirstat/syn-dirstat-all-1.2.0.spk",
       "fallback_link": "https://github.com/cwmoriarty/cwmoriarty/releases/download/v1.2.0/syn-dirstat-all-1.2.0.spk",
-      "md5": "5ce3f49cbe7223d67f26b4b122669a28",
-      "sha256": "c58943462e47e6e6e0b30b476294ef78bf0811ef89035fc4f904d51ef6bf8b54",
+      "md5": "c374d0486b07e1f7f0bff995ece77ea8",
+      "sha256": "866b1970555fb87c2d122005685acd28519279253ced146359e770538a4ee084",
       "size": 9768960,
       "icon": "https://cpan.zip/packages/syndirstat/icon_256.png",
       "thumbnail": [
