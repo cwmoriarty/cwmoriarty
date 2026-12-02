@@ -1629,3 +1629,142 @@ html, body, #root {
   white-space: nowrap;
   user-select: text;
 }
+
+/* Volume Capacity Bar (Disk Utility style) */
+.vol-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.vol-hero-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.vol-hero-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vol-hero-title {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.vol-hero-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.vol-hero-cap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.vol-hero-cap-box {
+  padding: 6px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-deep);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.vol-hero-cap-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.vol-bar-track {
+  display: flex;
+  width: 100%;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+}
+
+.vol-bar-seg {
+  height: 100%;
+  transition: width 260ms var(--ease);
+}
+
+.vol-bar-primary {
+  background: var(--accent);
+}
+
+.vol-bar-other {
+  background: #6b6b72;
+  border-left: 1px solid var(--bg-surface);
+}
+
+[data-theme="light"] .vol-bar-other {
+  background: #a1a1aa;
+}
+
+.vol-bar-legend {
+  display: flex;
+  align-items: flex-start;
+  gap: 40px;
+  flex-wrap: wrap;
+}
+
+.vol-legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.vol-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.vol-dot-primary {
+  background: var(--accent);
+}
+
+.vol-dot-other {
+  background: #6b6b72;
+}
+
+[data-theme="light"] .vol-dot-other {
+  background: #a1a1aa;
+}
+
+.vol-dot-free {
+  background: transparent;
+  border: 1.5px solid var(--text-muted);
+}
+
+.vol-legend-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 18px;
+}
+
+.vol-legend-val {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 16px;
+}

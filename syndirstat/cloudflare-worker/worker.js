@@ -19,8 +19,8 @@ const FALLBACK_CATALOG = {
       name: "SynDirStat",
       desc: "Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication and Btrfs subvolume boundary awareness, renders squarified cushion treemaps, finds duplicate files, and tracks per-folder growth.",
       link: "https://cpan.zip/packages/syndirstat/syn-dirstat-all-1.2.0.spk",
-      md5: "c374d0486b07e1f7f0bff995ece77ea8",
-      size: 9768960,
+      md5: "9d6475dd3c518d6ee73a3cbcbc1bd1e1",
+      size: 9779200,
       thumbnail: [
         "https://cpan.zip/packages/syndirstat/icon_72.png",
         "https://cpan.zip/packages/syndirstat/icon_256.png"

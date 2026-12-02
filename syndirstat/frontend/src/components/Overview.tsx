@@ -37,9 +37,6 @@ export const Overview: React.FC<OverviewProps> = ({
 
   const currentVol =
     findMatchingVolume(volumes, snapshot?.root_path || selectedPath) || snapshot?.volume_info;
-  const volLabel = currentVol
-    ? `${currentVol.name} · ${currentVol.mount_path}`
-    : 'No volume detected';
   const fsLabel =
     currentVol?.filesystem_type && currentVol.filesystem_type !== 'unknown'
       ? currentVol.filesystem_type.toUpperCase()
@@ -76,45 +73,120 @@ export const Overview: React.FC<OverviewProps> = ({
   const inaccessibleDirs = snapshot?.inaccessible_dirs ?? 0;
   const btrfs = snapshot?.btrfs_info;
 
+  const totalBytes = currentVol?.total_bytes ?? 0;
+  const usedBytes = currentVol?.used_bytes ?? 0;
+  const freeBytes = currentVol?.free_bytes ?? 0;
+  const scannedOnVol = snapshot ? Math.min(usedBytes, snapshot.total_allocated || snapshot.total_bytes) : 0;
+  const otherUsedBytes = snapshot ? Math.max(0, usedBytes - scannedOnVol) : 0;
+  const scannedPct = totalBytes > 0 ? (scannedOnVol / totalBytes) * 100 : 0;
+  const otherUsedPct = totalBytes > 0 ? (otherUsedBytes / totalBytes) * 100 : 0;
+  const usedPct = totalBytes > 0 ? (usedBytes / totalBytes) * 100 : 0;
+
   return (
     <div className="overview-container">
-      <div className="metrics-grid">
-        <div className="metric-card">
-          <div className="metric-title">Volume capacity</div>
-          <div className="metric-val">{currentVol ? formatBytes(currentVol.total_bytes) : '—'}</div>
-          <div className="metric-sub" title={volLabel}>
-            {volLabel}
+      <div className="panel-box vol-hero">
+        <div className="vol-hero-head">
+          <div className="vol-hero-title-group">
+            <h2 className="vol-hero-title">{currentVol ? currentVol.name : 'No volume detected'}</h2>
+            <div className="vol-hero-sub">
+              <span className="mono">{currentVol ? currentVol.mount_path : '—'}</span>
+              <span>·</span>
+              <span>{fsLabel}</span>
+              {btrfs?.is_btrfs && btrfs.compression && btrfs.compression !== 'none' ? (
+                <>
+                  <span>·</span>
+                  <span>{btrfs.compression}</span>
+                </>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="vol-hero-cap">
+            <div className="vol-hero-cap-box tabular">{currentVol ? formatBytes(totalBytes) : '—'}</div>
+            <div className="vol-hero-cap-sub tabular">
+              {currentVol ? `${currentVol.percent_used.toFixed(1)}% used` : 'Capacity'}
+            </div>
           </div>
         </div>
 
-        <div className="metric-card">
-          <div className="metric-title">Used volume space</div>
-          <div className="metric-val text-accent">
-            {currentVol ? formatBytes(currentVol.used_bytes) : '—'}
-          </div>
-          <div className="metric-sub tabular">
-            {currentVol ? `${currentVol.percent_used.toFixed(1)}% of capacity` : '—'}
-          </div>
+        <div
+          className="vol-bar-track"
+          role="img"
+          aria-label={
+            currentVol
+              ? `${formatBytes(usedBytes)} used of ${formatBytes(totalBytes)}, ${formatBytes(freeBytes)} free`
+              : 'No volume capacity data'
+          }
+        >
+          {snapshot && otherUsedBytes > 0 ? (
+            <>
+              {scannedPct > 0 && (
+                <div
+                  className="vol-bar-seg vol-bar-primary"
+                  style={{ width: `${Math.max(0.6, scannedPct)}%` }}
+                  title={`Scanned: ${formatBytes(scannedOnVol)}`}
+                />
+              )}
+              <div
+                className="vol-bar-seg vol-bar-other"
+                style={{ width: `${Math.min(100 - scannedPct, otherUsedPct)}%` }}
+                title={`Other used: ${formatBytes(otherUsedBytes)}`}
+              />
+            </>
+          ) : (
+            usedPct > 0 && (
+              <div
+                className="vol-bar-seg vol-bar-primary"
+                style={{ width: `${Math.min(100, usedPct)}%` }}
+                title={`Used: ${formatBytes(usedBytes)}`}
+              />
+            )
+          )}
         </div>
 
-        <div className="metric-card">
-          <div className="metric-title">Available space</div>
-          <div className="metric-val text-positive">
-            {currentVol ? formatBytes(currentVol.free_bytes) : '—'}
-          </div>
-          <div className="metric-sub">Free for new data</div>
-        </div>
-
-        <div className="metric-card">
-          <div className="metric-title">Filesystem</div>
-          <div className="metric-val">{fsLabel}</div>
-          <div className="metric-sub">
-            {btrfs?.is_btrfs && btrfs.compression && btrfs.compression !== 'none'
-              ? `Compression: ${btrfs.compression}`
-              : currentVol?.is_synology
-                ? 'Synology volume'
-                : 'Local mount'}
-          </div>
+        <div className="vol-bar-legend">
+          {snapshot && otherUsedBytes > 0 ? (
+            <>
+              <div className="vol-legend-item">
+                <span className="vol-legend-dot vol-dot-primary" aria-hidden="true" />
+                <div>
+                  <div className="vol-legend-label">Scanned</div>
+                  <div className="vol-legend-val tabular">{formatBytes(scannedOnVol)}</div>
+                </div>
+              </div>
+              <div className="vol-legend-item">
+                <span className="vol-legend-dot vol-dot-other" aria-hidden="true" />
+                <div>
+                  <div className="vol-legend-label">Other used</div>
+                  <div className="vol-legend-val tabular">{formatBytes(otherUsedBytes)}</div>
+                </div>
+              </div>
+              <div className="vol-legend-item">
+                <span className="vol-legend-dot vol-dot-free" aria-hidden="true" />
+                <div>
+                  <div className="vol-legend-label">Free</div>
+                  <div className="vol-legend-val tabular">{currentVol ? formatBytes(freeBytes) : '—'}</div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="vol-legend-item">
+                <span className="vol-legend-dot vol-dot-primary" aria-hidden="true" />
+                <div>
+                  <div className="vol-legend-label">Used</div>
+                  <div className="vol-legend-val tabular">{currentVol ? formatBytes(usedBytes) : '—'}</div>
+                </div>
+              </div>
+              <div className="vol-legend-item">
+                <span className="vol-legend-dot vol-dot-free" aria-hidden="true" />
+                <div>
+                  <div className="vol-legend-label">Free</div>
+                  <div className="vol-legend-val tabular">{currentVol ? formatBytes(freeBytes) : '—'}</div>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
