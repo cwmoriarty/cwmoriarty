@@ -18,6 +18,7 @@ import { Overview } from './components/Overview';
 import { TreemapView } from './components/TreemapView';
 import { DirectoryTree } from './components/DirectoryTree';
 import { FileList } from './components/FileList';
+import { DuplicatesView } from './components/DuplicatesView';
 import { FileTypes } from './components/FileTypes';
 import { HistoryView } from './components/HistoryView';
 import { SettingsView } from './components/SettingsView';
@@ -32,9 +33,15 @@ const DEFAULT_SETTINGS: AppSettings = {
   min_rect_size: 4,
   skip_snapshots: true,
   one_filesystem: true,
+  exclude_patterns: [],
+  alerts: {
+    webhook_url: '',
+    volume_percent_threshold: 0,
+    growth_gb_threshold: 0,
+  },
 };
 
-const TAB_ORDER: ViewTab[] = ['overview', 'treemap', 'directories', 'files', 'filetypes', 'history', 'settings'];
+const TAB_ORDER: ViewTab[] = ['overview', 'treemap', 'directories', 'files', 'duplicates', 'filetypes', 'history', 'settings'];
 
 const IDLE_PROGRESS: ScanProgress = {
   active: false,
@@ -328,6 +335,10 @@ export const App: React.FC = () => {
         )}
 
         {currentTab === 'files' && <FileList rootNode={snapshot?.root || null} initialExt={fileExtFilter} />}
+
+        {currentTab === 'duplicates' && (
+          <DuplicatesView snapshotId={snapshot?.id} rootPath={snapshot?.root_path} />
+        )}
 
         {currentTab === 'filetypes' && (
           <FileTypes extensions={snapshot?.extensions || []} onSelectExtension={handleInspectExtension} />

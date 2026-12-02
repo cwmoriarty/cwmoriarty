@@ -267,6 +267,7 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 
 	rootDev, hasRootDev := getDeviceID(fi)
 	mountPoints, haveMounts := dsm.MountPoints()
+	excluder := compileExcludes(opts.ExcludePatterns)
 	rootNode := &models.FileNode{
 		Name:  fi.Name(),
 		IsDir: true,
@@ -337,6 +338,9 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 				if opts.SkipSnapshots && (name == "#snapshot" || name == "@sharesnap") {
 					continue
 				}
+				if excluder.matches(entryPath, name) {
+					continue
+				}
 
 				info, err := entry.Info()
 				if err != nil {
@@ -369,6 +373,13 @@ func (s *Scanner) ScanPathWithHook(rootPath string, opts models.ScanOptions, onC
 				children = append(children, childDir)
 				pendingDirs = append(pendingDirs, pendingDir{node: childDir, path: entryPath})
 				continue
+			}
+
+			if !excluder.empty() {
+				entryPath := models.JoinPath(dirPath, name)
+				if excluder.matches(entryPath, name) {
+					continue
+				}
 			}
 
 			info, err := entry.Info()
@@ -571,6 +582,54 @@ func isVirtualSystemDir(path string) bool {
 	switch path {
 	case "/proc", "/sys", "/dev", "/run":
 		return true
+	}
+	return false
+}
+
+type excludeMatcher struct {
+	absPrefixes []string
+	nameGlobs   []string
+}
+
+func compileExcludes(patterns []string) excludeMatcher {
+	var m excludeMatcher
+	for _, raw := range patterns {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		if strings.HasPrefix(p, "/") {
+			clean := filepath.Clean(p)
+			if clean != "/" {
+				m.absPrefixes = append(m.absPrefixes, clean)
+			}
+		} else {
+			m.nameGlobs = append(m.nameGlobs, p)
+		}
+	}
+	return m
+}
+
+func (m excludeMatcher) empty() bool {
+	return len(m.absPrefixes) == 0 && len(m.nameGlobs) == 0
+}
+
+func (m excludeMatcher) matches(fullPath, baseName string) bool {
+	if m.empty() {
+		return false
+	}
+	for _, prefix := range m.absPrefixes {
+		if fullPath == prefix || strings.HasPrefix(fullPath, prefix+"/") {
+			return true
+		}
+	}
+	for _, glob := range m.nameGlobs {
+		if glob == baseName {
+			return true
+		}
+		if matched, err := filepath.Match(glob, baseName); err == nil && matched {
+			return true
+		}
 	}
 	return false
 }

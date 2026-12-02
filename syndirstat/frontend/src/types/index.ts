@@ -92,6 +92,12 @@ export interface ScanSchedule {
   created_at: string;
 }
 
+export interface ShareSize {
+  name: string;
+  size: number;
+  allocated: number;
+}
+
 export interface SnapshotSummary {
   id: string;
   created_at: string;
@@ -102,6 +108,7 @@ export interface SnapshotSummary {
   total_files: number;
   total_dirs: number;
   duration_secs: number;
+  top_children?: ShareSize[];
 }
 
 export interface ScanProgress {
@@ -159,6 +166,38 @@ export interface ComparisonResult {
   shrinking_directories: ChangedDirectory[];
 }
 
+export interface DuplicateFile {
+  path: string;
+  name: string;
+  mtime: number;
+}
+
+export interface DuplicateGroup {
+  hash: string;
+  size: number;
+  reclaimable_bytes: number;
+  files: DuplicateFile[];
+}
+
+export interface DuplicateReport {
+  snapshot_id: string;
+  root_path: string;
+  min_size_bytes: number;
+  groups_count: number;
+  duplicate_files_count: number;
+  reclaimable_bytes: number;
+  files_examined: number;
+  files_hashed: number;
+  duration_secs: number;
+  groups: DuplicateGroup[];
+}
+
+export interface AlertConfig {
+  webhook_url?: string;
+  volume_percent_threshold: number;
+  growth_gb_threshold: number;
+}
+
 export interface AppSettings {
   retention_days: number;
   max_snapshots: number;
@@ -168,6 +207,8 @@ export interface AppSettings {
   min_rect_size: number;
   skip_snapshots: boolean;
   one_filesystem: boolean;
+  exclude_patterns?: string[];
+  alerts?: AlertConfig;
 }
 
 export type ViewTab =
@@ -175,6 +216,7 @@ export type ViewTab =
   | 'treemap'
   | 'directories'
   | 'files'
+  | 'duplicates'
   | 'filetypes'
   | 'history'
   | 'settings';

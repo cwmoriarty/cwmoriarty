@@ -11,7 +11,11 @@ Storage capacity and treemap analyzer for Synology DiskStation Manager (DSM 7).
 - **Squarified and Cushion Treemaps**:
   - Visibility-pruned D3 squarified layout rendered with two-layer Canvas caching and a 32×32 spatial hit-test grid.
   - Configurable 3D cushion ridge shading or flat tiles, colored by file extension, folder branch, or tree depth.
-  - Breadcrumb navigation, step-in folder zoom, and keyboard shortcuts (`1`–`7` tabs, `/` filter, `Backspace` parent).
+  - Breadcrumb navigation, step-in folder zoom, and keyboard shortcuts (`1`–`8` tabs, `/` filter, `Backspace` parent).
+- **Duplicate Finder, Exclusions & Alerts**:
+  - On-demand duplicate file finder (exact size -> hardlink filter -> 4 KB head/tail -> full SHA-256) showing reclaimable space and copyable paths.
+  - Custom folder/glob/absolute-path exclusions to skip cache and bundle directories during scans.
+  - Per-folder growth breakdown in the History trend chart and webhook threshold alerts (Slack, Discord, ntfy, or JSON) on scheduled scans.
 - **Historical Snapshots and Scheduled Scans**:
   - Stores gzip-compressed directory snapshots in an embedded SQLite WAL database with ETag HTTP caching.
   - Compares any two snapshots in bounded memory to report exact change counts and the largest growing/shrinking folders and created, deleted, or modified files.
@@ -30,7 +34,7 @@ Storage capacity and treemap analyzer for Synology DiskStation Manager (DSM 7).
 ## Installation on Synology DSM 7
 
 ### Manual Install (Direct SPK)
-1. Download `syn-dirstat-all-1.1.0.spk` (universal x86_64 + ARM64) from [https://cpan.zip](https://cpan.zip).
+1. Download `syn-dirstat-all-1.2.0.spk` (universal x86_64 + ARM64) from [https://cpan.zip](https://cpan.zip).
 2. Open **Package Center** in DSM and click **Manual Install**.
 3. Upload the `.spk` file and complete the wizard.
 

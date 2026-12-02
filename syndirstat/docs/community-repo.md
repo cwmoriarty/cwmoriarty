@@ -14,9 +14,9 @@ Synology Package Center queries community package sources via HTTP `POST` and `G
 
 | Synology Architecture | Platform | Processor Families | SPK Package |
 |---|---|---|---|
-| `all` / `noarch` | Universal | All DSM 7.0+ x86_64 and ARM64 models | `syn-dirstat-all-1.1.0.spk` |
-| `x86_64` | Intel / AMD 64-bit | Gemini Lake, Apollo Lake, Broadwell, Denverton, Ryzen V1000/R1000, EPYC | `syn-dirstat-x86_64-1.1.0.spk` |
-| `arm64` | Realtek / ARM 64-bit | RTD1296, RTD1619B, Armada 37xx, Alpine | `syn-dirstat-arm64-1.1.0.spk` |
+| `all` / `noarch` | Universal | All DSM 7.0+ x86_64 and ARM64 models | `syn-dirstat-all-1.2.0.spk` |
+| `x86_64` | Intel / AMD 64-bit | Gemini Lake, Apollo Lake, Broadwell, Denverton, Ryzen V1000/R1000, EPYC | `syn-dirstat-x86_64-1.2.0.spk` |
+| `arm64` | Realtek / ARM 64-bit | RTD1296, RTD1619B, Armada 37xx, Alpine | `syn-dirstat-arm64-1.2.0.spk` |
 
 ---
 

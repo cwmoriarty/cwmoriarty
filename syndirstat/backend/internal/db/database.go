@@ -130,6 +130,28 @@ type snapshotMeta struct {
 	InaccessibleDirs   int64                `json:"inaccessible_dirs"`
 	AccessErrors       []models.AccessError `json:"access_errors,omitempty"`
 	BtrfsInfo          *models.BtrfsInfo    `json:"btrfs_info,omitempty"`
+	TopChildren        []models.ShareSize   `json:"top_children,omitempty"`
+}
+
+func extractTopChildren(root *models.FileNode, maxCount int) []models.ShareSize {
+	if root == nil || len(root.Children) == 0 {
+		return nil
+	}
+	out := make([]models.ShareSize, 0, maxCount)
+	for _, c := range root.Children {
+		if !c.IsDir || c.Size <= 0 {
+			continue
+		}
+		out = append(out, models.ShareSize{
+			Name:      c.Name,
+			Size:      c.Size,
+			Allocated: c.Allocated,
+		})
+		if len(out) >= maxCount {
+			break
+		}
+	}
+	return out
 }
 
 // ListSchedules returns all saved scan schedules ordered by creation date.
@@ -340,6 +362,7 @@ func (d *Database) SaveSnapshot(s *models.ScanSnapshot) (string, error) {
 		InaccessibleDirs:   s.InaccessibleDirs,
 		AccessErrors:       s.AccessErrors,
 		BtrfsInfo:          s.BtrfsInfo,
+		TopChildren:        extractTopChildren(s.Root, 10),
 	})
 
 	query := `
@@ -383,7 +406,7 @@ func (d *Database) ListSnapshots(limit int) ([]models.SnapshotSummary, error) {
 	}
 
 	query := `
-	SELECT id, created_at, volume_path, root_path, total_bytes, total_allocated, total_files, total_dirs, duration_secs
+	SELECT id, created_at, volume_path, root_path, total_bytes, total_allocated, total_files, total_dirs, duration_secs, COALESCE(meta_json, '')
 	FROM snapshots
 	ORDER BY created_at DESC
 	LIMIT ?;
@@ -397,14 +420,20 @@ func (d *Database) ListSnapshots(limit int) ([]models.SnapshotSummary, error) {
 	summaries := []models.SnapshotSummary{}
 	for rows.Next() {
 		var s models.SnapshotSummary
-		var createdAtStr string
+		var createdAtStr, metaJSON string
 		if err := rows.Scan(
 			&s.ID, &createdAtStr, &s.VolumePath, &s.RootPath,
-			&s.TotalBytes, &s.TotalAllocated, &s.TotalFiles, &s.TotalDirs, &s.DurationSecs,
+			&s.TotalBytes, &s.TotalAllocated, &s.TotalFiles, &s.TotalDirs, &s.DurationSecs, &metaJSON,
 		); err != nil {
 			return nil, err
 		}
 		s.CreatedAt, _ = time.Parse(time.RFC3339, createdAtStr)
+		if metaJSON != "" {
+			var meta snapshotMeta
+			if json.Unmarshal([]byte(metaJSON), &meta) == nil && len(meta.TopChildren) > 0 {
+				s.TopChildren = meta.TopChildren
+			}
+		}
 		summaries = append(summaries, s)
 	}
 	if err := rows.Err(); err != nil {

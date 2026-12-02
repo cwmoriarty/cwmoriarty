@@ -14,13 +14,13 @@ const FALLBACK_CATALOG = {
   packages: [
     {
       package: "syn-dirstat",
-      version: "1.1.0-0001",
+      version: "1.2.0-0001",
       dname: "SynDirStat",
       name: "SynDirStat",
-      desc: "Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication and Btrfs subvolume boundary awareness, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.",
-      link: "https://cpan.zip/packages/syndirstat/syn-dirstat-all-1.1.0.spk",
-      md5: "19354eaf23bf1db527000e723f9d4719",
-      size: 9349120,
+      desc: "Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication and Btrfs subvolume boundary awareness, renders squarified cushion treemaps, finds duplicate files, and tracks per-folder growth.",
+      link: "https://cpan.zip/packages/syndirstat/syn-dirstat-all-1.2.0.spk",
+      md5: "470330dd3707b2935757c51ab7c3e78f",
+      size: 9768960,
       thumbnail: [
         "https://cpan.zip/packages/syndirstat/icon_72.png",
         "https://cpan.zip/packages/syndirstat/icon_256.png"

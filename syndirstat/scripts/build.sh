@@ -11,7 +11,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 FRONTEND_DIR="${ROOT_DIR}/frontend"
 BACKEND_DIR="${ROOT_DIR}/backend"
 BUILD_BIN_DIR="${ROOT_DIR}/build/bin"
-VERSION="1.1.0"
+VERSION="1.2.0"
 
 echo "======================================================"
 echo " [1/3] Building React Frontend with Vite..."

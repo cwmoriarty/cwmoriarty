@@ -2,6 +2,7 @@ import {
   AppSettings,
   AuthStatus,
   ComparisonResult,
+  DuplicateReport,
   FileNode,
   ScanProgress,
   ScanSchedule,
@@ -154,6 +155,20 @@ export async function deleteSchedule(id: string): Promise<void> {
 export async function runScheduleNow(id: string): Promise<void> {
   const res = await api(`/api/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' });
   if (!res.ok) throw await errorFrom(res, 'Failed to run schedule');
+}
+
+export async function findDuplicates(minSizeBytes: number, snapshotId?: string): Promise<DuplicateReport> {
+  const res = await postJSON('/api/duplicates', {
+    min_size_bytes: minSizeBytes,
+    snapshot_id: snapshotId || undefined,
+  });
+  if (!res.ok) throw await errorFrom(res, 'Duplicate scan failed');
+  return res.json();
+}
+
+export async function sendTestAlert(webhookUrl?: string): Promise<void> {
+  const res = await postJSON('/api/alerts/test', { webhook_url: webhookUrl || '' });
+  if (!res.ok) throw await errorFrom(res, 'Webhook test failed');
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatus> {

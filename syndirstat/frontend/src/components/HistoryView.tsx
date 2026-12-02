@@ -37,6 +37,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [trendMode, setTrendMode] = useState<'total' | 'shares'>('total');
 
   // New schedule form state
   const [schedPath, setSchedPath] = useState(defaultPath || '');
@@ -187,10 +188,27 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       : diffTab === 'created' ? createdFiles : diffTab === 'deleted' ? deletedFiles : modifiedFiles;
   const activeCount = counts[diffTab];
 
-  // SVG Trend Chart Geometry
+  // SVG Trend Chart Geometry (Total volume or per-folder growth breakdown)
+  const SHARE_COLORS = ['#74c69d', '#4eb5c9', '#d9a441', '#8f7ae6', '#d46b48', '#e85d99'];
+
   const renderTrendChart = () => {
     const pts = trendData.points;
     if (pts.length < 2) return null;
+
+    // Collect top 6 direct child folders across the trend window (by latest/max size).
+    const folderMax = new Map<string, number>();
+    for (const p of pts) {
+      for (const ch of p.top_children || []) {
+        const cur = folderMax.get(ch.name) || 0;
+        if (ch.size > cur) folderMax.set(ch.name, ch.size);
+      }
+    }
+    const shareNames = [...folderMax.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([name]) => name);
+    const hasShares = shareNames.length > 0;
+    const activeMode = trendMode === 'shares' && hasShares ? 'shares' : 'total';
 
     const W = 800;
     const H = 200;
@@ -201,13 +219,24 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
-    const maxBytes = Math.max(
-      1,
-      ...pts.map((p) => Math.max(p.total_bytes, p.total_allocated)),
-    );
-    const minBytes = Math.min(...pts.map((p) => Math.min(p.total_bytes, p.total_allocated)));
+    const shareSeries = shareNames.map((name, idx) => ({
+      name,
+      color: SHARE_COLORS[idx % SHARE_COLORS.length],
+      values: pts.map((p) => p.top_children?.find((c) => c.name === name)?.size ?? 0),
+    }));
+
+    let maxBytes = 1;
+    let minBytes = 0;
+    if (activeMode === 'shares') {
+      const allVals = shareSeries.flatMap((s) => s.values);
+      maxBytes = Math.max(1, ...allVals);
+      minBytes = 0;
+    } else {
+      maxBytes = Math.max(1, ...pts.map((p) => Math.max(p.total_bytes, p.total_allocated)));
+      minBytes = Math.min(...pts.map((p) => Math.min(p.total_bytes, p.total_allocated)));
+    }
     const span = Math.max(maxBytes - minBytes, maxBytes * 0.15, 1);
-    const yMin = Math.max(0, minBytes - span * 0.1);
+    const yMin = activeMode === 'shares' ? 0 : Math.max(0, minBytes - span * 0.1);
     const yMax = maxBytes + span * 0.1;
 
     const xOf = (i: number) => padL + (i / (pts.length - 1)) * plotW;
@@ -222,13 +251,36 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       val: yMin + (yMax - yMin) * t,
     }));
 
-    const activePt = hoveredIdx !== null ? pts[hoveredIdx] : pts[pts.length - 1];
+    const activeIdx = hoveredIdx !== null ? hoveredIdx : pts.length - 1;
+    const activePt = pts[activeIdx];
     const firstPt = pts[0];
     const netChange = activePt.total_bytes - firstPt.total_bytes;
 
     return (
       <div className="panel-box">
-        <h3>Storage trend · <span className="mono text-secondary" style={{ fontSize: '13px' }}>{trendData.rootPath}</span></h3>
+        <div className="panel-head-row">
+          <h3 style={{ margin: 0 }}>
+            Storage trend · <span className="mono text-secondary" style={{ fontSize: '13px' }}>{trendData.rootPath}</span>
+          </h3>
+          {hasShares && (
+            <div className="seg-control" role="group" aria-label="Trend view">
+              <button
+                type="button"
+                className={`seg-btn ${activeMode === 'total' ? 'active' : ''}`}
+                onClick={() => setTrendMode('total')}
+              >
+                Total
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${activeMode === 'shares' ? 'active' : ''}`}
+                onClick={() => setTrendMode('shares')}
+              >
+                By folder
+              </button>
+            </div>
+          )}
+        </div>
         <div className="trend-chart-wrap">
           <svg
             className="trend-svg"
@@ -259,29 +311,57 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </g>
             ))}
 
-            <path d={areaPath} fill="var(--accent)" opacity="0.1" />
-            <path d={allocLine} fill="none" stroke="var(--text-muted)" strokeWidth="1.5" strokeDasharray="4 3" />
-            <path d={logicalLine} fill="none" stroke="var(--accent)" strokeWidth="2" />
+            {activeMode === 'total' ? (
+              <>
+                <path d={areaPath} fill="var(--accent)" opacity="0.1" />
+                <path d={allocLine} fill="none" stroke="var(--text-muted)" strokeWidth="1.5" strokeDasharray="4 3" />
+                <path d={logicalLine} fill="none" stroke="var(--accent)" strokeWidth="2" />
+                {pts.map((p, i) => (
+                  <circle
+                    key={p.id}
+                    cx={xOf(i)}
+                    cy={yOf(p.total_bytes)}
+                    r={hoveredIdx === i ? 5 : 3}
+                    fill="var(--accent)"
+                    stroke="var(--bg-surface)"
+                    strokeWidth="1.5"
+                  />
+                ))}
+              </>
+            ) : (
+              shareSeries.map((series) => {
+                const pathD = series.values
+                  .map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`)
+                  .join(' ');
+                return (
+                  <g key={series.name}>
+                    <path d={pathD} fill="none" stroke={series.color} strokeWidth="2" />
+                    {series.values.map((v, i) => (
+                      <circle
+                        key={`${series.name}-${i}`}
+                        cx={xOf(i)}
+                        cy={yOf(v)}
+                        r={hoveredIdx === i ? 4.5 : 2.5}
+                        fill={series.color}
+                        stroke="var(--bg-surface)"
+                        strokeWidth="1.25"
+                      />
+                    ))}
+                  </g>
+                );
+              })
+            )}
 
             {pts.map((p, i) => (
-              <g key={p.id}>
-                <circle
-                  cx={xOf(i)}
-                  cy={yOf(p.total_bytes)}
-                  r={hoveredIdx === i ? 5 : 3}
-                  fill="var(--accent)"
-                  stroke="var(--bg-surface)"
-                  strokeWidth="1.5"
-                />
-                <rect
-                  x={xOf(i) - plotW / (pts.length * 2)}
-                  y={padT}
-                  width={plotW / pts.length}
-                  height={plotH}
-                  fill="transparent"
-                  onMouseEnter={() => setHoveredIdx(i)}
-                />
-              </g>
+              <rect
+                key={`hit-${p.id}`}
+                x={xOf(i) - plotW / (pts.length * 2)}
+                y={padT}
+                width={plotW / pts.length}
+                height={plotH}
+                fill="transparent"
+                onMouseEnter={() => setHoveredIdx(i)}
+              />
             ))}
 
             <text x={padL} y={H - 6} fill="var(--text-muted)" fontSize="11" fontFamily="var(--font-mono)">
@@ -293,21 +373,47 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </svg>
 
           <div className="trend-legend">
-            <div className="trend-legend-keys">
-              <span className="trend-key">
-                <span className="trend-swatch" /> Logical size
-              </span>
-              <span className="trend-key">
-                <span className="trend-swatch trend-swatch-dashed" /> Physical allocated
-              </span>
-            </div>
-            <div className="tabular mono">
-              {new Date(activePt.created_at).toLocaleString()} · {formatBytes(activePt.total_bytes)}
-              {' '}
-              <span className={netChange > 0 ? 'text-danger' : netChange < 0 ? 'text-positive' : 'text-muted'}>
-                ({netChange >= 0 ? '+' : ''}{formatBytes(netChange)} vs earliest)
-              </span>
-            </div>
+            {activeMode === 'total' ? (
+              <>
+                <div className="trend-legend-keys">
+                  <span className="trend-key">
+                    <span className="trend-swatch" /> Logical size
+                  </span>
+                  <span className="trend-key">
+                    <span className="trend-swatch trend-swatch-dashed" /> Physical allocated
+                  </span>
+                </div>
+                <div className="tabular mono">
+                  {new Date(activePt.created_at).toLocaleString()} · {formatBytes(activePt.total_bytes)}
+                  {' '}
+                  <span className={netChange > 0 ? 'text-danger' : netChange < 0 ? 'text-positive' : 'text-muted'}>
+                    ({netChange >= 0 ? '+' : ''}{formatBytes(netChange)} vs earliest)
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="trend-legend-keys" style={{ flexWrap: 'wrap' }}>
+                  {shareSeries.map((s) => {
+                    const cur = s.values[activeIdx] ?? 0;
+                    const delta = cur - (s.values[0] ?? 0);
+                    return (
+                      <span key={s.name} className="trend-key tabular">
+                        <span className="color-dot" style={{ backgroundColor: s.color }} />
+                        <span className="mono">{s.name}</span>
+                        <span className="text-muted">
+                          {formatBytes(cur)}
+                          {delta !== 0 ? ` (${delta > 0 ? '+' : ''}${formatBytes(delta)})` : ''}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+                <div className="tabular mono text-muted">
+                  {new Date(activePt.created_at).toLocaleString()}
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"syndirstat/internal/alerts"
 	"syndirstat/internal/db"
 	"syndirstat/internal/dsm"
 	"syndirstat/internal/models"
@@ -43,11 +45,11 @@ func NewServer(sc *scanner.Scanner, database *db.Database, frontendFS fs.FS) *Se
 		db:         database,
 		frontendFS: frontendFS,
 		mux:        http.NewServeMux(),
-		version:    "1.1.0",
+		version:    "1.2.0",
 	}
 	s.auth = newAuthManager(database)
 	s.scheduler = scheduler.New(database, sc.IsActive, func(path string) error {
-		return s.ExecuteScan(path, nil)
+		return s.executeScan(path, nil, true)
 	})
 	s.registerRoutes()
 	return s
@@ -81,6 +83,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/schedules", s.handleSchedules)
 	s.mux.HandleFunc("/api/schedules/", s.handleScheduleItem)
 	s.mux.HandleFunc("/api/settings", s.handleSettings)
+	s.mux.HandleFunc("/api/duplicates", s.handleDuplicates)
+	s.mux.HandleFunc("/api/alerts/test", s.handleAlertsTest)
 	s.mux.HandleFunc("/api/export", s.handleExport)
 	s.mux.HandleFunc("/api/health", s.handleHealth)
 	s.mux.HandleFunc("/api/auth/status", s.handleAuthStatus)
@@ -236,6 +240,10 @@ func (s *Server) handleVolumes(w http.ResponseWriter, r *http.Request) {
 // ExecuteScan runs a synchronous scan, enriches volume/Btrfs metadata, persists the snapshot,
 // and applies configured retention limits.
 func (s *Server) ExecuteScan(targetPath string, optsOverride *models.ScanOptions) error {
+	return s.executeScan(targetPath, optsOverride, false)
+}
+
+func (s *Server) executeScan(targetPath string, optsOverride *models.ScanOptions, scheduled bool) error {
 	settings := models.DefaultSettings()
 	if s.db != nil {
 		if loaded, err := s.db.GetSettings(); err == nil {
@@ -243,16 +251,19 @@ func (s *Server) ExecuteScan(targetPath string, optsOverride *models.ScanOptions
 		}
 	}
 	opts := models.ScanOptions{
-		SkipSnapshots: settings.SkipSnapshots,
-		OneFilesystem: settings.OneFilesystem,
+		SkipSnapshots:   settings.SkipSnapshots,
+		OneFilesystem:   settings.OneFilesystem,
+		ExcludePatterns: settings.ExcludePatterns,
 	}
 	if optsOverride != nil {
 		opts = *optsOverride
 	}
 
-	// Progress hint: last scan of this exact path, else volume usage for a mount root.
+	// Progress hint and previous baseline for growth alerts.
+	var prevSnap *models.SnapshotSummary
 	if s.db != nil {
 		if prev, err := s.db.LatestSnapshotForRoot(filepath.Clean(targetPath)); err == nil && prev != nil {
+			prevSnap = prev
 			opts.EstimatedBytes = prev.TotalBytes
 		}
 	}
@@ -274,6 +285,17 @@ func (s *Server) ExecuteScan(targetPath string, optsOverride *models.ScanOptions
 			if settings.RetentionDays > 0 || settings.MaxSnapshots > 0 {
 				_, _ = s.db.PruneRetention(settings.RetentionDays, settings.MaxSnapshots)
 			}
+		}
+		if scheduled && settings.Alerts.WebhookURL != "" {
+			go func(cfg models.AlertConfig, cur *models.ScanSnapshot, prev *models.SnapshotSummary) {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if sent, alertErr := alerts.EvaluateAndSend(ctx, cfg, cur, prev); alertErr != nil {
+					log.Printf("[Alerts] Webhook delivery failed for %s: %v", cur.RootPath, alertErr)
+				} else if sent {
+					log.Printf("[Alerts] Threshold alert delivered for %s", cur.RootPath)
+				}
+			}(settings.Alerts, snapshot, prevSnap)
 		}
 	})
 	return err
@@ -326,8 +348,9 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		o := models.ScanOptions{
-			SkipSnapshots: settings.SkipSnapshots,
-			OneFilesystem: settings.OneFilesystem,
+			SkipSnapshots:   settings.SkipSnapshots,
+			OneFilesystem:   settings.OneFilesystem,
+			ExcludePatterns: settings.ExcludePatterns,
 		}
 		if req.SkipSnapshots != nil {
 			o.SkipSnapshots = *req.SkipSnapshots
@@ -681,6 +704,38 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if incoming.TreemapColorBy != "extension" && incoming.TreemapColorBy != "folder" && incoming.TreemapColorBy != "depth" {
 			incoming.TreemapColorBy = "extension"
 		}
+		cleanExcludes := make([]string, 0, len(incoming.ExcludePatterns))
+		seenExcludes := make(map[string]struct{}, len(incoming.ExcludePatterns))
+		for _, raw := range incoming.ExcludePatterns {
+			p := strings.TrimSpace(raw)
+			if p == "" {
+				continue
+			}
+			if _, dup := seenExcludes[p]; dup {
+				continue
+			}
+			seenExcludes[p] = struct{}{}
+			cleanExcludes = append(cleanExcludes, p)
+			if len(cleanExcludes) >= 100 {
+				break
+			}
+		}
+		incoming.ExcludePatterns = cleanExcludes
+
+		if cleanURL, err := alerts.ValidateWebhookURL(incoming.Alerts.WebhookURL); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		} else {
+			incoming.Alerts.WebhookURL = cleanURL
+		}
+		if incoming.Alerts.VolumePercentThreshold < 0 {
+			incoming.Alerts.VolumePercentThreshold = 0
+		} else if incoming.Alerts.VolumePercentThreshold > 100 {
+			incoming.Alerts.VolumePercentThreshold = 100
+		}
+		if incoming.Alerts.GrowthGBThreshold < 0 {
+			incoming.Alerts.GrowthGBThreshold = 0
+		}
 		if err := s.db.SaveSettings(incoming); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -692,6 +747,70 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 	}
+}
+
+func (s *Server) handleDuplicates(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		SnapshotID   string `json:"snapshot_id,omitempty"`
+		MinSizeBytes int64  `json:"min_size_bytes"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	var snap *models.ScanSnapshot
+	var err error
+	if req.SnapshotID != "" && s.db != nil {
+		snap, err = s.db.GetSnapshot(req.SnapshotID)
+	} else {
+		snap = s.scanner.GetLatestResult()
+		if snap == nil && s.db != nil {
+			if summaries, listErr := s.db.ListSnapshots(1); listErr == nil && len(summaries) > 0 {
+				snap, err = s.db.GetSnapshot(summaries[0].ID)
+			}
+		}
+	}
+	if err != nil || snap == nil {
+		writeError(w, http.StatusNotFound, "No scan snapshot available for duplicate analysis")
+		return
+	}
+
+	report, err := scanner.FindDuplicates(r.Context(), snap, req.MinSizeBytes)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *Server) handleAlertsTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		WebhookURL string `json:"webhook_url"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	target := strings.TrimSpace(req.WebhookURL)
+	if target == "" && s.db != nil {
+		if settings, err := s.db.GetSettings(); err == nil {
+			target = settings.Alerts.WebhookURL
+		}
+	}
+	if err := alerts.SendTest(r.Context(), target); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"success": true,
+		"message": "Test notification delivered",
+	})
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {

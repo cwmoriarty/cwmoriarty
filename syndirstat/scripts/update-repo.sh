@@ -25,8 +25,8 @@ else
     DEST_ROOT="${ROOT_DIR}"
 fi
 
-VERSION="1.1.0"
-SPK_VERSION="1.1.0-0001"
+VERSION="1.2.0"
+SPK_VERSION="1.2.0-0001"
 BASE_URL="https://cpan.zip"
 RELEASE_BASE="https://github.com/cwmoriarty/cwmoriarty/releases/download/v${VERSION}"
 
@@ -110,7 +110,7 @@ cat <<EOF > "${REPO_DIR}/packages.json"
       "maintainer_url": "https://github.com/cwmoriarty",
       "distributor": "cwmoriarty",
       "distributor_url": "${BASE_URL}/",
-      "changelog": "${SPK_VERSION}: Fixed Btrfs shared-folder subvolume scanning, halved tree memory usage, added streaming snapshots with ETag caching, optional access password lock, live scan ETA, and file age filtering.",
+      "changelog": "${SPK_VERSION}: Added on-demand SHA-256 duplicate file finder (hardlink-aware), custom path and glob exclusions, per-folder growth trends in History, and webhook threshold alerts for scheduled scans.",
       "arch": [
         "noarch",
         "all",

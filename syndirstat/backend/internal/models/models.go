@@ -119,17 +119,25 @@ type ScanSchedule struct {
 	CreatedAt  time.Time  `json:"created_at"`
 }
 
+// ShareSize records the size of a top-level child directory inside a snapshot for per-folder trend charts.
+type ShareSize struct {
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	Allocated int64  `json:"allocated"`
+}
+
 // SnapshotSummary is a lightweight representation for history listings
 type SnapshotSummary struct {
-	ID             string    `json:"id"`
-	CreatedAt      time.Time `json:"created_at"`
-	VolumePath     string    `json:"volume_path"`
-	RootPath       string    `json:"root_path"`
-	TotalBytes     int64     `json:"total_bytes"`
-	TotalAllocated int64     `json:"total_allocated"`
-	TotalFiles     int64     `json:"total_files"`
-	TotalDirs      int64     `json:"total_dirs"`
-	DurationSecs   float64   `json:"duration_secs"`
+	ID             string      `json:"id"`
+	CreatedAt      time.Time   `json:"created_at"`
+	VolumePath     string      `json:"volume_path"`
+	RootPath       string      `json:"root_path"`
+	TotalBytes     int64       `json:"total_bytes"`
+	TotalAllocated int64       `json:"total_allocated"`
+	TotalFiles     int64       `json:"total_files"`
+	TotalDirs      int64       `json:"total_dirs"`
+	DurationSecs   float64     `json:"duration_secs"`
+	TopChildren    []ShareSize `json:"top_children,omitempty"`
 }
 
 // ScanProgress communicates real-time progress over SSE or polling
@@ -191,35 +199,76 @@ type ComparisonResult struct {
 	ShrinkingDirs      []ChangedDirectory `json:"shrinking_directories"`
 }
 
+// DuplicateFile describes one file copy inside a duplicate content group.
+type DuplicateFile struct {
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Mtime int64  `json:"mtime"`
+}
+
+// DuplicateGroup lists files that share identical size and SHA-256 content on distinct inodes.
+type DuplicateGroup struct {
+	Hash             string          `json:"hash"`
+	Size             int64           `json:"size"`
+	ReclaimableBytes int64           `json:"reclaimable_bytes"`
+	Files            []DuplicateFile `json:"files"`
+}
+
+// DuplicateReport summarizes an on-demand duplicate content scan over a snapshot tree.
+type DuplicateReport struct {
+	SnapshotID          string           `json:"snapshot_id"`
+	RootPath            string           `json:"root_path"`
+	MinSizeBytes        int64            `json:"min_size_bytes"`
+	GroupsCount         int              `json:"groups_count"`
+	DuplicateFilesCount int              `json:"duplicate_files_count"`
+	ReclaimableBytes    int64            `json:"reclaimable_bytes"`
+	FilesExamined       int              `json:"files_examined"`
+	FilesHashed         int              `json:"files_hashed"`
+	DurationSecs        float64          `json:"duration_secs"`
+	Groups              []DuplicateGroup `json:"groups"`
+}
+
+// AlertConfig controls webhook notifications after scheduled scans.
+type AlertConfig struct {
+	WebhookURL             string `json:"webhook_url,omitempty"`
+	VolumePercentThreshold int    `json:"volume_percent_threshold"` // 0 = disabled
+	GrowthGBThreshold      int    `json:"growth_gb_threshold"`      // 0 = disabled
+}
+
 // AppSettings stores user preferences and retention policy
 type AppSettings struct {
-	RetentionDays  int    `json:"retention_days"`
-	MaxSnapshots   int    `json:"max_snapshots"`
-	Theme          string `json:"theme"`            // "dark" or "light"
-	TreemapShading string `json:"treemap_shading"`  // "cushion" or "flat"
-	TreemapColorBy string `json:"treemap_color_by"` // "extension", "folder", "depth"
-	MinRectSize    int    `json:"min_rect_size"`    // minimum pixel area
-	SkipSnapshots  bool   `json:"skip_snapshots"`   // skip Synology Btrfs #snapshot/@sharesnap
-	OneFilesystem  bool   `json:"one_filesystem"`   // do not cross mount boundaries
+	RetentionDays   int         `json:"retention_days"`
+	MaxSnapshots    int         `json:"max_snapshots"`
+	Theme           string      `json:"theme"`            // "dark" or "light"
+	TreemapShading  string      `json:"treemap_shading"`  // "cushion" or "flat"
+	TreemapColorBy  string      `json:"treemap_color_by"` // "extension", "folder", "depth"
+	MinRectSize     int         `json:"min_rect_size"`    // minimum pixel area
+	SkipSnapshots   bool        `json:"skip_snapshots"`   // skip Synology Btrfs #snapshot/@sharesnap
+	OneFilesystem   bool        `json:"one_filesystem"`   // do not cross mount boundaries
+	ExcludePatterns []string    `json:"exclude_patterns,omitempty"`
+	Alerts          AlertConfig `json:"alerts"`
 }
 
 // DefaultSettings returns baseline configuration values
 func DefaultSettings() AppSettings {
 	return AppSettings{
-		RetentionDays:  30,
-		MaxSnapshots:   25,
-		Theme:          "dark",
-		TreemapShading: "cushion",
-		TreemapColorBy: "extension",
-		MinRectSize:    4,
-		SkipSnapshots:  true,
-		OneFilesystem:  true,
+		RetentionDays:   30,
+		MaxSnapshots:    25,
+		Theme:           "dark",
+		TreemapShading:  "cushion",
+		TreemapColorBy:  "extension",
+		MinRectSize:     4,
+		SkipSnapshots:   true,
+		OneFilesystem:   true,
+		ExcludePatterns: []string{},
+		Alerts:          AlertConfig{},
 	}
 }
 
 // ScanOptions configures filesystem traversal behavior
 type ScanOptions struct {
-	SkipSnapshots  bool  `json:"skip_snapshots"`
-	OneFilesystem  bool  `json:"one_filesystem"`
-	EstimatedBytes int64 `json:"-"` // progress hint only; does not affect traversal
+	SkipSnapshots   bool     `json:"skip_snapshots"`
+	OneFilesystem   bool     `json:"one_filesystem"`
+	ExcludePatterns []string `json:"exclude_patterns,omitempty"`
+	EstimatedBytes  int64    `json:"-"` // progress hint only; does not affect traversal
 }
