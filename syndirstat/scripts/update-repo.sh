@@ -25,8 +25,8 @@ else
     DEST_ROOT="${ROOT_DIR}"
 fi
 
-VERSION="1.2.0"
-SPK_VERSION="1.2.0-0001"
+VERSION="2.0.0"
+SPK_VERSION="2.0.0-0001"
 BASE_URL="https://cpan.zip"
 RELEASE_BASE="https://github.com/cwmoriarty/cwmoriarty/releases/download/v${VERSION}"
 
@@ -82,7 +82,7 @@ cat <<EOF > "${REPO_DIR}/packages.json"
       "version": "${SPK_VERSION}",
       "dname": "SynDirStat",
       "name": "SynDirStat",
-      "desc": "Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication and Btrfs subvolume boundary awareness, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.",
+      "desc": "Storage visualizer and Btrfs duplicate finder for Synology DSM 7. Scans volumes into cushion treemaps, tracks DSM bloat, finds duplicate files and folders with LBA-sorted reads, and reclaims space via Btrfs reflink or #recycle.",
       "link": "${BASE_URL}/packages/syndirstat/syn-dirstat-all-${VERSION}.spk",
       "fallback_link": "${RELEASE_BASE}/syn-dirstat-all-${VERSION}.spk",
       "md5": "${ALL_MD5}",
@@ -110,7 +110,7 @@ cat <<EOF > "${REPO_DIR}/packages.json"
       "maintainer_url": "https://github.com/cwmoriarty",
       "distributor": "cwmoriarty",
       "distributor_url": "${BASE_URL}/",
-      "changelog": "${SPK_VERSION}: Added on-demand SHA-256 duplicate file finder (hardlink-aware), custom path and glob exclusions, per-folder growth trends in History, and webhook threshold alerts for scheduled scans.",
+      "changelog": "${SPK_VERSION}: Rebuilt on a static Rust workspace (< 150 MB RSS) with rotational LBA anti-thrash scheduling, DSM Bloat Radar, whole-folder duplicate rollup, Keep-Rule ranking, and Btrfs reflink / #recycle remediation.",
       "arch": [
         "noarch",
         "all",
@@ -316,7 +316,7 @@ cat <<EOF > "${DEST_ROOT}/index.html"
         <span class="version-meta">v${SPK_VERSION}</span>
       </div>
       <p style="margin: 0; color: var(--text-secondary);">
-        Storage capacity and treemap analyzer for Synology DSM 7. Scans filesystems with hardlink deduplication and Btrfs subvolume boundary awareness, renders squarified cushion treemaps, and stores compressed SQLite snapshots for historical comparison.
+        Storage visualizer and Btrfs duplicate finder for Synology DSM 7. Scans volumes into cushion treemaps, tracks DSM bloat, finds duplicate files and folders with LBA-sorted reads, and reclaims space via Btrfs reflink or #recycle.
       </p>
 
       <div class="spk-links">

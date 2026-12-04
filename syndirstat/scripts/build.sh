@@ -1,59 +1,60 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 # ==============================================================================
-# SynDirStat - Build Script
-# Compiles React frontend and cross-compiles Go binaries for Synology architectures
+# SynDirStat - Build Script (v2.0.0 Rust Workspace + Web UI)
+# Compiles React/Vite Web UI and builds static musl Linux + host binaries
 # ==============================================================================
+
+if [ -d "/opt/homebrew/opt/rustup/bin" ]; then
+    export PATH="/opt/homebrew/opt/rustup/bin:${PATH}"
+fi
+if [ -d "${HOME}/.cargo/bin" ]; then
+    export PATH="${HOME}/.cargo/bin:${PATH}"
+fi
+if [ -d "/opt/homebrew/bin" ]; then
+    export PATH="/opt/homebrew/bin:${PATH}"
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-FRONTEND_DIR="${ROOT_DIR}/frontend"
-BACKEND_DIR="${ROOT_DIR}/backend"
+WEB_DIR="${ROOT_DIR}/web"
 BUILD_BIN_DIR="${ROOT_DIR}/build/bin"
-VERSION="1.2.0"
+VERSION="2.0.0"
 
 echo "======================================================"
-echo " [1/3] Building React Frontend with Vite..."
+echo " [1/3] Building Web UI (${WEB_DIR})..."
 echo "======================================================"
-cd "${FRONTEND_DIR}"
+cd "${WEB_DIR}"
 npm run build
 
 echo "======================================================"
-echo " [2/3] Embedding Frontend into Go Backend..."
+echo " [2/3] Cross-Compiling Static musl Binaries v${VERSION}..."
 echo "======================================================"
-rm -rf "${BACKEND_DIR}/cmd/syndirstat/dist"
-mkdir -p "${BACKEND_DIR}/cmd/syndirstat/dist"
-cp -r "${FRONTEND_DIR}/dist/"* "${BACKEND_DIR}/cmd/syndirstat/dist/"
-
-echo "======================================================"
-echo " [3/3] Cross-Compiling Go Binaries v${VERSION} (CGO_ENABLED=0)..."
-echo "======================================================"
+cd "${ROOT_DIR}"
 mkdir -p "${BUILD_BIN_DIR}"
 
-# 1. Linux x86_64 (amd64)
-echo "  -> Building linux/amd64..."
-cd "${BACKEND_DIR}"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
-    -ldflags="-s -w -X main.AppVersion=${VERSION}" \
-    -o "${BUILD_BIN_DIR}/syndirstat-amd64" \
-    ./cmd/syndirstat
+echo "  -> Building x86_64-unknown-linux-musl..."
+cargo zigbuild --release -p syndirstatd --target x86_64-unknown-linux-musl
+cp "${ROOT_DIR}/target/x86_64-unknown-linux-musl/release/syndirstatd" "${BUILD_BIN_DIR}/syndirstat-amd64"
 
-# 2. Linux arm64 (aarch64)
-echo "  -> Building linux/arm64..."
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
-    -ldflags="-s -w -X main.AppVersion=${VERSION}" \
-    -o "${BUILD_BIN_DIR}/syndirstat-arm64" \
-    ./cmd/syndirstat
-
-# 3. Local Host binary (for instant testing)
-echo "  -> Building local host binary..."
-go build \
-    -ldflags="-s -w -X main.AppVersion=${VERSION}" \
-    -o "${BUILD_BIN_DIR}/syndirstat-local" \
-    ./cmd/syndirstat
+echo "  -> Building aarch64-unknown-linux-musl..."
+cargo zigbuild --release -p syndirstatd --target aarch64-unknown-linux-musl
+cp "${ROOT_DIR}/target/aarch64-unknown-linux-musl/release/syndirstatd" "${BUILD_BIN_DIR}/syndirstat-arm64"
 
 echo "======================================================"
-echo " Successfully compiled binaries:"
+echo " [3/3] Building Native Host Binaries..."
+echo "======================================================"
+cargo build --release -p syndirstatd -p syndirstat-tui
+cp "${ROOT_DIR}/target/release/syndirstatd" "${BUILD_BIN_DIR}/syndirstat-local"
+cp "${ROOT_DIR}/target/release/syndirstat-tui" "${BUILD_BIN_DIR}/syndirstat-tui-local"
+
+chmod 755 "${BUILD_BIN_DIR}/syndirstat-amd64" \
+          "${BUILD_BIN_DIR}/syndirstat-arm64" \
+          "${BUILD_BIN_DIR}/syndirstat-local" \
+          "${BUILD_BIN_DIR}/syndirstat-tui-local"
+
+echo "======================================================"
+echo " Compiled binaries:"
 ls -lh "${BUILD_BIN_DIR}"
 echo "======================================================"

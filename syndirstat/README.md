@@ -1,76 +1,72 @@
 # SynDirStat
 
-Storage capacity and treemap analyzer for Synology DiskStation Manager (DSM 7).
+Self-hosted Rust + Web UI disk space visualizer and Btrfs-aware duplicate finder for **Synology DSM 7.2 / 7.3+**.
 
-**SynDirStat** scans Synology volumes using bounded concurrent POSIX traversal, maps directory hierarchies into interactive squarified and cushion treemaps, and stores compressed SQLite snapshots for historical comparison.
+SynDirStat runs directly on the NAS with a `< 150 MB` memory footprint, mapping volumes into interactive squarified cushion treemaps, attributing hidden DSM bloat, and finding exact file and whole-folder duplicates without thrashing spinning RAID arrays.
 
 ---
 
 ## Features
 
 - **Squarified and Cushion Treemaps**:
-  - Visibility-pruned D3 squarified layout rendered with two-layer Canvas caching and a 32×32 spatial hit-test grid.
-  - Configurable 3D cushion ridge shading or flat tiles, colored by file extension, folder branch, or tree depth.
-  - Breadcrumb navigation, step-in folder zoom, and keyboard shortcuts (`1`–`8` tabs, `/` filter, `Backspace` parent).
-- **Duplicate Finder, Exclusions & Alerts**:
-  - On-demand duplicate file finder (exact size -> hardlink filter -> 4 KB head/tail -> full SHA-256) showing reclaimable space and copyable paths.
-  - Custom folder/glob/absolute-path exclusions to skip cache and bundle directories during scans.
-  - Per-folder growth breakdown in the History trend chart and webhook threshold alerts (Slack, Discord, ntfy, or JSON) on scheduled scans.
-- **Historical Snapshots and Scheduled Scans**:
-  - Stores gzip-compressed directory snapshots in an embedded SQLite WAL database with ETag HTTP caching.
-  - Compares any two snapshots in bounded memory to report exact change counts and the largest growing/shrinking folders and created, deleted, or modified files.
-  - Built-in recurring scan scheduler (`hourly`, `daily`, `weekly`) and configurable retention pruning.
-- **Accurate NAS & Btrfs Accounting**:
-  - Bounded parallel `os.ReadDir` traversal with live SSE progress, byte-rate ETA, and hardlink inode deduplication.
-  - Respects Linux `/proc/mounts` boundaries so Btrfs shared-folder subvolumes under `/volume1` are traversed while external mounts and `#snapshot` / `@sharesnap` trees stay isolated.
-  - Reports `#recycle` bin usage, `@eaDir` metadata overhead, Btrfs mount compression, and skipped permission-restricted folders.
-- **Native DSM 7 Package & LAN Security**:
-  - Self-contained static Go binary with embedded React frontend (`CGO_ENABLED=0`), zero runtime dependencies.
-  - Runs unprivileged under Synology `package` permissions (`conf/privilege`) with same-origin CSRF enforcement and optional PBKDF2-SHA256 access password protection.
-  - Streams full scan exports as CSV or JSON, and filters individual files by size, extension, and modification age.
+  - Visibility-pruned D3 squarified layout with 2-layer Canvas rendering and O(1) spatial grid hit-testing.
+  - Color by file extension, **file class** (`Video`, `Image`, `Archive`, `Audio`, `DSM System`, `Other`), folder branch, or depth.
+  - Step-in zoom, breadcrumbs, keyboard shortcuts (`1`–`8` tabs, `/` filter, `Backspace` parent), and one-click **Find duplicates here** subtree handoff.
+- **DSM Bloat Radar**:
+  - Tracks logical and physical allocated bytes across `@synologydrive`, `#recycle`, `@eaDir`, `@docker`, `#snapshot`, and stale files (`> 365 days`).
+  - Isolates `#snapshot` / `@sharesnap` trees from active user totals so Btrfs snapshots do not inflate volume counts.
+- **Rotational-Safe Exact & Whole-Folder Deduplication**:
+  - Inspects Linux `/sys/dev/block` slave queues: enforces **1 sequential LBA-sorted (`FS_IOC_FIEMAP`) reader thread per rotational HDD pool** and parallel `rayon` readers on SSD/NVMe pools, paced by a DSM Load Governor (`nice` / `ioprio` + `iowait` throttling).
+  - Progressive pipeline: size bucketing -> `(dev, ino)` hardlink collapse & `FIEMAP` shared-extent check -> `4 KB` head + tail `xxHash3` -> streaming `BLAKE3` / `xxHash3` / `SHA-256` with SQLite WAL and optional `user.syndirstat.blake3` `xattr` caching.
+  - Sidecar-safe two-pass **Whole-Folder Rollup** collapses identical directory trees into a single group card while ignoring `@eaDir` thumbnails.
+- **Btrfs-Aware Remediation & Keep-Rule Engine**:
+  - Computes both **Apparent Logical Space** and **Immediate Physical Disk Freed** (`FIEMAP_EXTENT_SHARED`).
+  - Four actions (`dry_run = true` by default): **Move to `#recycle`** (quarantine default), **Reflink Btrfs extents** (`FIDEDUPERange` CoW merge keeping both files), **Replace with hardlink**, and **Permanent delete** (double opt-in).
+  - Deterministic Keep-Rule ranking (`Oldest`/`Newest`, preferred roots, protected roots, clean path priority), append-only SQLite `remediation_journal` audit log, and hard safety invariant keeping `>= 1` readable copy in every group.
+- **Snapshots, Schedules, Watcher & LAN Security**:
+  - Contiguous `56`-byte `ArenaNode` tree persisted as streaming gzip JSON in local SQLite WAL (`statfs` rejects SMB/NFS/WebDAV mounts).
+  - Lockstep snapshot diffing, recurring scheduler (`hourly`, `daily`, `weekly`), webhook alerts, incremental `notify` cache invalidation, same-origin CSRF protection, and optional PBKDF2-SHA256 access lock.
 
 ---
 
 ## Installation on Synology DSM 7
 
-### Manual Install (Direct SPK)
-1. Download `syn-dirstat-all-1.2.0.spk` (universal x86_64 + ARM64) from [https://cpan.zip](https://cpan.zip).
-2. Open **Package Center** in DSM and click **Manual Install**.
-3. Upload the `.spk` file and complete the wizard.
+### Option 1: Docker Compose (Synology Container Manager)
+```bash
+cd packaging
+docker compose up -d
+```
+Open `http://<nas-ip>:8742`.
 
-### Community Package Source
-1. Open **Package Center** in DSM.
-2. Go to **Settings** -> **Package Sources** -> **Add**.
-3. Enter:
-   - **Name**: `cpan.zip`
-   - **Location**: `https://cpan.zip`
-4. Click **OK**, switch to the **Community** tab, and install **SynDirStat**.
+### Option 2: Community Package Source (`cpan.zip`)
+1. Open **Package Center** -> **Settings** -> **Package Sources** -> **Add**.
+2. Enter **Name**: `cpan.zip` and **Location**: `https://cpan.zip`.
+3. Switch to the **Community** tab and install **SynDirStat** (or manually upload `syn-dirstat-all-2.0.0.spk` from [https://cpan.zip](https://cpan.zip)).
 
 ---
 
-## Build and Development
+## Workspace Layout & Build
+
+- `crates/syndirstat-core`: Platform `FIEMAP`/`FIDEDUPERange` layer, `ArenaNode` scanner, Bloat Radar, SQLite WAL store, LBA I/O scheduler, progressive deduplicator, and remediation engine.
+- `crates/syndirstatd`: Axum HTTP + SSE daemon with embedded `web/dist`, PBKDF2/cookie auth, scheduler, webhook alerts, and `notify` watcher.
+- `crates/syndirstat-tui`: Dry-run CLI (`syndirstat-tui scan` / `syndirstat-tui dedupe`).
+- `web/`: React 18 + TypeScript + Vite + D3 UI.
+- `packaging/`: `Dockerfile`, `docker-compose.yml`, and DSM 7 SPK templates/scripts.
 
 ### Prerequisites
-- Go 1.22+
-- Node.js 18+
-- Python 3 (for POSIX GNU tar SPK assembly)
+- Rust stable (`1.85+`, `edition = "2024"`) with `x86_64-unknown-linux-musl` & `aarch64-unknown-linux-musl` targets
+- `zig` + `cargo-zigbuild` + `cargo-deny`
+- Node.js 20+ and Python 3
 
-### Compile Binaries and SPK Packages
+### Test & Package
 ```bash
-# Build React frontend, embed assets, and compile Go binaries for amd64, arm64, and local host
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo deny check licenses
+
 ./scripts/build.sh
-
-# Assemble Synology SPK packages
 ./scripts/package.sh
-
-# Update community package repository feed and landing page
 ./scripts/update-repo.sh
-```
-
-### Run Tests
-```bash
-cd backend
-go test -race -count=1 ./...
 ```
 
 ---
