@@ -23,6 +23,7 @@ if [ -n "$SOURCE_WORKFLOW" ] && [ -d "$SOURCE_WORKFLOW" ]; then
     echo "  ✓ Installed workflow from local bundle"
 else
     # Remote/standalone install: generate clean bundle directly
+    rm -rf "$TARGET_WORKFLOW"
     mkdir -p "$TARGET_WORKFLOW/Contents"
 
     cat <<'EOF' > "$TARGET_WORKFLOW/Contents/Info.plist"
@@ -302,8 +303,8 @@ fi
 # Remove quarantine attribute if present
 xattr -dr com.apple.quarantine "$TARGET_WORKFLOW" 2>/dev/null || true
 
-# Permanently enable service in macOS pasteboard system preferences
-defaults write pbs NSServicesStatus -dict-add "$SERVICE_KEY" '{enabled_context_menu = 1; enabled_services_menu = 1;}'
+# Permanently enable service and Finder Quick Action presentation modes in pbs
+defaults write pbs NSServicesStatus -dict-add "$SERVICE_KEY" '<dict><key>presentation_modes</key><dict><key>ContextMenu</key><true/><key>FinderPreview</key><true/><key>ServicesMenu</key><true/><key>TouchBar</key><false/></dict></dict>'
 echo "  ✓ Registered & enabled permanently in macOS Services (pbs)"
 
 # Flush and update pasteboard cache
