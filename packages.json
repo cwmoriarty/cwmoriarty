@@ -2,15 +2,15 @@
   "packages": [
     {
       "package": "syn-dirstat",
-      "version": "3.2.0-0001",
+      "version": "3.3.0-0001",
       "dname": "SynDirStat",
       "name": "SynDirStat",
-      "desc": "Storage visualizer and multi-tier duplicate finder for Synology DSM 7. Scans volumes into cushion treemaps, tracks DSM bloat, finds exact, Archive X-Ray, and perceptual Image (MobileNetV3 ONNX) or Video (5-frame storyboards) duplicates with LBA-sorted reads, runs optional scheduled dedupe digests, includes an interactive SSH TUI and bundled LGPLv2.1 ffmpeg, and reclaims space via Btrfs reflink or #recycle.",
-      "link": "https://cpan.zip/packages/syndirstat/syn-dirstat-all-3.2.0.spk",
-      "fallback_link": "https://github.com/cwmoriarty/cwmoriarty/releases/download/v3.2.0/syn-dirstat-all-3.2.0.spk",
-      "md5": "6c06ec9d9c09360f00e002e0c3a60a1e",
-      "sha256": "77a6f677ff8e7e57834c67501f972bae40f6db9ca6687262b48ec4489bd557ae",
-      "size": 38625280,
+      "desc": "Storage visualizer and multi-tier duplicate finder for Synology DSM 7. Provides Radial Sunburst and cushion treemaps, Collector Tray cleanup, DSM Bloat Radar, LBA-sorted exact, Archive X-Ray, and perceptual Image (MobileNetV3 ONNX) or Video (5-frame storyboards) deduplication, scheduled dedupe digests, bundled LGPLv2.1 ffmpeg, and Btrfs reflink or #recycle remediation.",
+      "link": "https://cpan.zip/packages/syndirstat/syn-dirstat-all-3.3.0.spk",
+      "fallback_link": "https://github.com/cwmoriarty/cwmoriarty/releases/download/v3.3.0/syn-dirstat-all-3.3.0.spk",
+      "md5": "02684199d9d871fe97e8d033ba277477",
+      "sha256": "d0f07b0f0287ba72deeaad4969a622cfb425d0046d39e23a8b7cb299ee8364d8",
+      "size": 34816000,
       "icon": "https://cpan.zip/packages/syndirstat/icon_256.png",
       "thumbnail": [
         "https://cpan.zip/packages/syndirstat/icon_72.png",
@@ -33,7 +33,7 @@
       "maintainer_url": "https://github.com/cwmoriarty",
       "distributor": "cwmoriarty",
       "distributor_url": "https://cpan.zip/",
-      "changelog": "3.2.0-0001: Added bundled MobileNetV3-Small ONNX image embeddings, on-demand video storyboard filmstrips, scheduled dedupe digest alerts, streaming snapshot/export responses, bounded XZ/LZMA2 decompression via lzma-rust2, O_NOFOLLOW/fstat hardening, and DSM scanner settings.",
+      "changelog": "3.3.0-0001: Unified dirstat platform release adding DaisyDisk-style Radial Sunburst view, docked Collector Tray cleanup with dry-run preview and #recycle/delete execution, dynamic product profiles, --reset-password CLI support, and smaller SPK footprint.",
       "arch": [
         "noarch",
         "all",
