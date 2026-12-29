@@ -2,15 +2,15 @@
   "packages": [
     {
       "package": "syn-dirstat",
-      "version": "3.3.0-0001",
+      "version": "4.0.0-0001",
       "dname": "SynDirStat",
       "name": "SynDirStat",
-      "desc": "Storage visualizer and multi-tier duplicate finder for Synology DSM 7. Provides Radial Sunburst and cushion treemaps, Collector Tray cleanup, DSM Bloat Radar, LBA-sorted exact, Archive X-Ray, and perceptual Image (MobileNetV3 ONNX) or Video (5-frame storyboards) deduplication, scheduled dedupe digests, bundled LGPLv2.1 ffmpeg, and Btrfs reflink or #recycle remediation.",
-      "link": "https://cpan.zip/packages/syndirstat/syn-dirstat-all-3.3.0.spk",
-      "fallback_link": "https://github.com/cwmoriarty/cwmoriarty/releases/download/v3.3.0/syn-dirstat-all-3.3.0.spk",
-      "md5": "02684199d9d871fe97e8d033ba277477",
-      "sha256": "d0f07b0f0287ba72deeaad4969a622cfb425d0046d39e23a8b7cb299ee8364d8",
-      "size": 34816000,
+      "desc": "Storage visualizer and duplicate finder for Synology DSM 7. Provides Radial Sunburst and cushion treemaps, Collector Tray cleanup, DSM Bloat Radar, LBA-sorted exact, perceptual Image, and Video (5-frame storyboards) deduplication, scheduled dedupe digests, bundled LGPLv2.1 ffmpeg, and Btrfs reflink or #recycle remediation.",
+      "link": "https://cpan.zip/packages/syndirstat/syn-dirstat-all-4.0.0.spk",
+      "fallback_link": "https://github.com/cwmoriarty/syndirstat/releases/download/v4.0.0/syn-dirstat-all-4.0.0.spk",
+      "md5": "ad375e364b2446c7eac68d90fc8d74de",
+      "sha256": "57906dc9d07fcbbc4a2847d1d85a17d2f0ea22cb69d441c1b422e671106fb421",
+      "size": 24852480,
       "icon": "https://cpan.zip/packages/syndirstat/icon_256.png",
       "thumbnail": [
         "https://cpan.zip/packages/syndirstat/icon_72.png",
@@ -33,7 +33,7 @@
       "maintainer_url": "https://github.com/cwmoriarty",
       "distributor": "cwmoriarty",
       "distributor_url": "https://cpan.zip/",
-      "changelog": "3.3.0-0001: Unified dirstat platform release adding DaisyDisk-style Radial Sunburst view, docked Collector Tray cleanup with dry-run preview and #recycle/delete execution, dynamic product profiles, --reset-password CLI support, and smaller SPK footprint.",
+      "changelog": "4.0.0-0001: Lean v4.0 release with smaller SPK footprint, reqwest webhook TLS, cloud-placeholder guards, live Collector tree pruning, folder-scoped File Types, and lazy depth-capped subtrees for million-file volumes.",
       "arch": [
         "noarch",
         "all",
