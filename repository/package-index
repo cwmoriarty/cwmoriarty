@@ -8,9 +8,9 @@
       "desc": "Storage visualizer and duplicate finder for Synology DSM 7. Provides Radial Sunburst and cushion treemaps, Collector Tray cleanup, DSM Bloat Radar, LBA-sorted exact, perceptual Image, and Video (5-frame storyboards) deduplication, scheduled dedupe digests, bundled LGPLv2.1 ffmpeg, and Btrfs reflink or #recycle remediation.",
       "link": "https://cpan.zip/packages/syndirstat/syn-dirstat-all-4.0.0.spk",
       "fallback_link": "https://github.com/cwmoriarty/syndirstat/releases/download/v4.0.0/syn-dirstat-all-4.0.0.spk",
-      "md5": "aecc96eadd27d8e9d497f80ffd61bd5b",
-      "sha256": "87f5c50f9f0e6c3b962dafb869e2d754147277e128808346bf690e564ae8d826",
-      "size": 24647680,
+      "md5": "e716bab8c904ef2b5837b04d5ebd2f24",
+      "sha256": "afff90e40faf32ffc91e434f0ac79eea336f286f82979b424622ec887723362a",
+      "size": 24657920,
       "icon": "https://cpan.zip/packages/syndirstat/icon_256.png",
       "thumbnail": [
         "https://cpan.zip/packages/syndirstat/icon_72.png",
